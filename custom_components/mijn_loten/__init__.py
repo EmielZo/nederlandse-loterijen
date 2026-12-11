@@ -13,16 +13,19 @@ from homeassistant.helpers.storage import Store
 from .results import POSTCODE_DRAW_CODES, STAATS_GROUPS
 from .runtime import DOMAIN, INTERVAL, LEGACY_PANEL, NAME, PANEL, SOURCES, LotteryTracker
 
+from .vrienden_personal import STORE_KEY, VriendenPersonalView
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.13.4"
+CARD_MODULE = f"{CARD_URL}?v=0.14.0"
 
 
 async def async_setup(hass, config):
     """Serve the frontend and register the admin-only commands once."""
     assets = Path(__file__).parent / "frontend"
     await hass.http.async_register_static_paths([StaticPathConfig("/mijn_loten_static", str(assets), False)])
+    hass.http.register_view(VriendenPersonalView)
     for command in (_state, _add, _postcode_draws, _remove, _settings, _visibility, _refresh, _celebrations):
         websocket_api.async_register_command(hass, command)
     return True
@@ -64,6 +67,7 @@ async def async_unload_entry(hass, entry):
 
 async def async_remove_entry(hass, entry):
     await Store(hass, 1, DOMAIN, private=True).async_remove()
+    await Store(hass, 1, STORE_KEY, private=True).async_remove()
 
 
 def _tracker(hass, connection, msg):
@@ -105,6 +109,9 @@ async def _state(hass, connection, msg):
     }], vol.Length(min=1, max=30)),
     vol.Optional("euro_numbers"): vol.All([int], vol.Length(min=5, max=5)),
     vol.Optional("euro_bonus"): vol.All([int], vol.Length(min=2, max=2)),
+    vol.Optional("vrienden_kind"): vol.In(("lot", "bingo")),
+    vol.Optional("vrienden_extras"): vol.All([vol.In(("pasen", "herfst", "kerst"))], vol.Length(max=3)),
+    vol.Optional("vrienden_bingo"): vol.All([int], vol.Length(min=15, max=15)),
     vol.Optional("euro_kind"): vol.In(("lines", "poule")),
     vol.Optional("euro_poule_codes"): vol.All([vol.All(str, vol.Length(min=1, max=20))], vol.Length(min=1, max=30)),
     vol.Optional("euro_dates"): vol.All([vol.All(str, vol.Length(max=10))], vol.Length(min=1, max=24)),

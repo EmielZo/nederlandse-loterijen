@@ -13,7 +13,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
-from custom_components.mijn_loten import CARD_URL
+from custom_components.mijn_loten import CARD_MODULE, CARD_URL
 from custom_components.mijn_loten.results import (
     EUROJACKPOT_HOME, EUROJACKPOT_TIERS, EUROJACKPOT_URL, EURO_POULE_API, EURO_POULE_URL, STAATS_URL, SourceFormatError,
     match_eurojackpot, match_postcode, match_staats, match_staats_entry,
@@ -306,12 +306,18 @@ async def test_setup_storage_and_clickable_notification(
     assert panels["nederlandse-loterijen"].sidebar_title == "Nederlandse Loterijen"
     assert panels["mijn-loten"].require_admin
     assert panels["mijn-loten"].sidebar_title is None
-    assert f"{CARD_URL}?v=0.13.4" in hass.data[DATA_EXTRA_MODULE_URL].urls
+    assert CARD_MODULE in hass.data[DATA_EXTRA_MODULE_URL].urls
 
     http = await aiohttp_client(hass.http.app)
     response = await http.get(CARD_URL)
     assert response.status == 200
     assert "class MijnLotenCard" in await response.text()
+
+    private_url = "/api/mijn_loten/vrienden_personal"
+    assert (await http.get(private_url)).status == 401
+    read_only_headers = {"Authorization": f"Bearer {hass_read_only_access_token}"}
+    assert (await http.get(private_url, headers=read_only_headers)).status == 403
+    assert (await http.post(private_url, json={"action": "disable"}, headers=read_only_headers)).status == 403
 
     module = await http.get("/mijn_loten_static/screenshot-ocr.mjs")
     assert module.status == 200 and module.content_type in ("text/javascript", "application/javascript")
@@ -533,7 +539,7 @@ async def test_setup_storage_and_clickable_notification(
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert "nederlandse-loterijen" not in hass.data["frontend_panels"]
     assert "mijn-loten" not in hass.data["frontend_panels"]
-    assert f"{CARD_URL}?v=0.13.4" not in hass.data[DATA_EXTRA_MODULE_URL].urls
+    assert CARD_MODULE not in hass.data[DATA_EXTRA_MODULE_URL].urls
     hass.config_entries.async_update_entry(entry, title="Mijn Loten")
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.title == "Nederlandse Loterijen"

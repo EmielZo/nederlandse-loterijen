@@ -102,3 +102,18 @@ test("Lucky Day matches settings to numbered rows and ignores totals and ambiguo
   assert.deepEqual(extractScreenshot("04 21\nInleg € 6,00\nBonusspel JA", "luckyday").rows,
     [{ numbers: [4, 21] }]);
 });
+
+test("VriendenLoterij preserves the five digits and two letters and ignores barcode metadata", () => {
+  assert.deepEqual(extractRows("Lotnummer: 00123 – a b\n54321-CD\n00123AB\nBarcode 99999-ZZ\nNL92BANK0000001234", "vrienden"),
+    ["00123-AB", "54321-CD"]);
+});
+
+test("VriendenLoterij Bingo recognizes one whole card and rejects ambiguous or invalid cards", () => {
+  const card = "01 07 11 15 18\n 20 24 28 30 33\n35 37 40 42 45";
+  const values = [1, 7, 11, 15, 18, 20, 24, 28, 30, 33, 35, 37, 40, 42, 45];
+  assert.deepEqual(extractRows(`Jouw Bingokaart\n${card}\nUitslag 14-12-2026`, "vrienden-bingo"), [{ numbers: values }]);
+  assert.deepEqual(extractRows(card.replace("07", "O07").replace("40", "4O"), "vrienden-bingo"), [{ numbers: values }]);
+  assert.deepEqual(extractRows(card.replace("45", "46"), "vrienden-bingo"), []);
+  assert.deepEqual(extractRows(card.replace("45", "42"), "vrienden-bingo"), []);
+  assert.deepEqual(extractRows(`${card}\nTweede Bingokaart\n${card.replace("45", "44")}`, "vrienden-bingo"), []);
+});

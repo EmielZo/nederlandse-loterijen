@@ -1,7 +1,7 @@
 """Refresh saved tickets and deliver one notification for each draw."""
 
 from asyncio import Lock, gather
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 import logging
 import re
 from uuid import uuid4
@@ -12,6 +12,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from . import vrienden, vrienden_personal
 from .number_games import (
     LOTTO_HOME, MILLION_API, NUMBER_GAMES, draw_days, match_lotto, match_lucky_day,
     match_million, million_draw_id, parse_lotto, parse_lotto_jackpot, parse_lucky_day,
@@ -23,8 +24,9 @@ from .results import (
     match_eurojackpot_lines, match_postcode, match_staats_entry, parse_euro_poule, parse_eurojackpot,
     parse_eurojackpot_jackpot, parse_staats,
     parse_staats_jackpot, postcode_draw_codes, postcode_draw_date, postcode_draw_label, postcode_waiting,
-    valid_eurojackpot_numbers, waiting,
+    SourceFormatError, valid_eurojackpot_numbers, waiting,
 )
+
 
 DOMAIN = "mijn_loten"
 NAME = "Nederlandse Loterijen"
@@ -33,7 +35,8 @@ LEGACY_PANEL = "mijn-loten"
 TIMEOUT = ClientTimeout(total=18)
 NL = ZoneInfo("Europe/Amsterdam")
 INTERVAL = timedelta(minutes=10)
-SOURCES = {"staats": "Staatsloterij", "postcode": "Postcode Loterij", "eurojackpot": "Eurojackpot", **NUMBER_GAMES}
+SOURCES = {"staats": "Staatsloterij", "postcode": "Postcode Loterij", "eurojackpot": "Eurojackpot", **NUMBER_GAMES,
+           "vrienden": "VriendenLoterij"}
 JACKPOT_SOURCES = {
     "staats": (STAATS_HOME, parse_staats_jackpot),
     "eurojackpot": (EUROJACKPOT_HOME, parse_eurojackpot_jackpot),
@@ -59,6 +62,10 @@ class LotteryTracker:
         self.hass = hass
         self.entry = entry
         self.store = Store(hass, 1, DOMAIN, private=True)
+        self.vrienden_iban_store = Store(hass, 1, vrienden_personal.STORE_KEY, private=True)
+        self.vrienden_private = {}
+        self.vrienden_personal_lock = Lock()
+        self.vrienden_personal_poll = None
         self.session = async_get_clientsession(hass)
         self.lock = Lock()
         self.archive_lock = Lock()
@@ -68,6 +75,9 @@ class LotteryTracker:
         self.last_checked = {}
         self.last_attempt = None
         self.last_postcode_poll = None
+        self.vrienden_polls = {}
+        self.vrienden_pages = {}
+        self.vrienden_errors = set()
         self.last_jackpot_poll = {}
         self.jackpots = {}
         self.number_retry = {}
@@ -76,6 +86,17 @@ class LotteryTracker:
     async def load(self):
         self.data = await self.store.async_load() or {"tickets": {}, "settings": {}, "outbox": {}}
         self.data.setdefault("postcode_archive", {"draws": {}, "results": {}})
+        self.data.setdefault("vrienden_draws", [])
+        stored_private = await self.vrienden_iban_store.async_load() or {}
+        self.vrienden_private = stored_private.get("accounts", {})
+        if "iban" in stored_private:
+            self.vrienden_private = {"vrienden-personal": stored_private}
+        personal_results = self.data.setdefault("vrienden_personal_results", {})
+        if legacy := self.data.pop("vrienden_personal_result", None):
+            personal_results.setdefault(legacy["id"], legacy)
+        for account_id, row in self.vrienden_private.items():
+            if account_id in personal_results:
+                personal_results[account_id]["name"] = f"Persoonlijke uitslag · IBAN ••••{row['iban'][-4:]}"
         settings = self.data["settings"]
         legacy_target = settings.pop("target", "")
         targets = settings.setdefault("targets", [legacy_target] if legacy_target else [])
@@ -101,13 +122,18 @@ class LotteryTracker:
         archive = self.data["postcode_archive"]
         draws = self._postcode_draws_for_year(year)
         draws.sort(key=lambda draw: (draw["date"] or "", draw["code"]), reverse=True)
+        tickets = list(self.data["tickets"].values())
+        tickets.extend(self.data.get("vrienden_personal_results", {}).values())
         return {
-            "tickets": list(self.data["tickets"].values()),
+            "tickets": tickets,
+            "vrienden_personal_enabled": bool(self.vrienden_private),
+            "vrienden_personal_error": self.errors.get("vrienden_personal", ""),
             "products": list(SOURCES),
             "visibility_supported": True,
+            "vrienden_draws": self.data.get("vrienden_draws", []),
             "settings": self.data["settings"],
             "targets": self.targets(),
-            "errors": self.errors,
+            "errors": {key: value for key, value in self.errors.items() if key != "vrienden_personal"},
             "last_checked": self.last_checked,
             "staats_jackpot": self.current_jackpot(now),
             "eurojackpot_jackpot": self.current_jackpot(now, "eurojackpot"),
@@ -168,6 +194,37 @@ class LotteryTracker:
         product = data["product"]
         number = re.sub(r"\s+", "", data.get("number", "")).upper()
         today = dt_util.now(NL).date()
+        if product == "vrienden":
+            entries = vrienden.prepare_tickets(data, today)
+            async with self.lock:
+                tickets = self.data["tickets"]
+                existing = [
+                    value for value in tickets.values() if value["product"] == product
+                ]
+                def overlaps(first, second):
+                    if first["vrienden_kind"] != second["vrienden_kind"]:
+                        return False
+                    if first["vrienden_kind"] == "lot":
+                        return first["number"] == second["number"]
+                    if first["vrienden_bingo"] != second["vrienden_bingo"]:
+                        return False
+                    start, end = sorted((first, second), key=lambda row: (
+                        row["draw_date"], row.get("play_mode", "single") != "subscription",
+                    ))
+                    return start["draw_date"] == end["draw_date"] or start.get("play_mode") == "subscription"
+
+                if any(overlaps(existing_ticket, new_ticket) for existing_ticket in existing for new_ticket in entries):
+                    raise ValueError("Dit lotnummer of deze Bingokaart staat al in het overzicht.")
+                if self._at_capacity(len(entries)):
+                    raise ValueError("Er kunnen maximaal 30 lotinvoeren en postcodes worden bijgehouden.")
+                for fields in entries:
+                    ticket_id = uuid4().hex
+                    tickets[ticket_id] = {
+                        "id": ticket_id, "product": product, "added": today.isoformat(),
+                        "name": data.get("name", "").strip(), **fields,
+                    }
+                await self.store.async_save(self.data)
+            return
         if product in NUMBER_GAMES:
             fields = prepare_ticket(product, data, today)
             async with self.lock:
@@ -649,16 +706,252 @@ class LotteryTracker:
                     if changed:
                         await self.store.async_save(self.data)
 
+    async def vrienden_personal_draws(self):
+        try:
+            return vrienden_personal.published_draws(await self._get_page(vrienden.RESULTS))
+        except _SOURCE_ERRORS:
+            raise SourceFormatError("De trekkingen konden niet worden opgehaald.") from None
+
+    def vrienden_accounts(self):
+        return [
+            {"id": account_id, "suffix": record["iban"][-4:]}
+            for account_id, record in self.vrienden_private.items()
+        ]
+
+    async def disable_vrienden_personal(self, account_id):
+        async with self.vrienden_personal_lock:
+            if account_id not in self.vrienden_private:
+                raise ValueError("Kies een opgeslagen IBAN.")
+            updated = {key: value for key, value in self.vrienden_private.items() if key != account_id}
+            if updated:
+                await self.vrienden_iban_store.async_save({"accounts": updated})
+            else:
+                await self.vrienden_iban_store.async_remove()
+            self.vrienden_private = updated
+            self.errors.pop("vrienden_personal", None)
+            self.vrienden_personal_poll = None
+
+    async def _fetch_vrienden_personal(self, iban, code, label):
+        try:
+            async with self.session.post(
+                f"{vrienden_personal.RESULT_URL}/{code}/",
+                params={"resultSize": 25}, data={"query": iban}, headers=POSTCODE_HEADERS,
+                timeout=TIMEOUT, allow_redirects=False,
+            ) as response:
+                if response.status != 200:
+                    raise SourceFormatError("De persoonlijke controle gaf geen geldige reactie.")
+                payload = await response.json(content_type=None)
+            return vrienden_personal.match_personal(payload, code, label)
+        except _SOURCE_ERRORS:
+            raise SourceFormatError("Controle niet gelukt. Probeer het later opnieuw.") from None
+
+    async def _record_vrienden_personal(self, results):
+        if not results:
+            return
+        async with self.lock:
+            tickets = self.data.setdefault("vrienden_personal_results", {})
+            changes = []
+            for account_id, suffix, result in results:
+                ticket = tickets.setdefault(account_id, {
+                    "id": account_id, "product": "vrienden", "vrienden_kind": "personal",
+                    "name": "Persoonlijke uitslag", "result": None, "history": {},
+                })
+                ticket["name"] = f"Persoonlijke uitslag · IBAN ••••{suffix}"
+                changes.append((ticket, result))
+            celebrations = self._apply("vrienden", changes)
+            await self.store.async_save(self.data)
+            for celebration in celebrations:
+                for listener in tuple(self.celebration_listeners):
+                    listener(celebration)
+            await self._deliver()
+
+    async def check_vrienden_personal(self, code, entered_iban, account_id=""):
+        async with self.vrienden_personal_lock:
+            account = self.vrienden_private.get(account_id)
+            if account_id and account is None:
+                raise ValueError("Kies een opgeslagen IBAN.")
+            existing_iban = account["iban"] if account else None
+            iban = vrienden_personal.normalize_iban(entered_iban) if entered_iban else existing_iban
+            if not iban:
+                raise ValueError("Vul je IBAN in om persoonlijke uitslagen te controleren.")
+            if any(row["iban"] == iban and key != account_id for key, row in self.vrienden_private.items()):
+                raise ValueError("Dit IBAN staat al opgeslagen.")
+            if code is None and iban == existing_iban:
+                return None, account_id
+            try:
+                draws = await self.vrienden_personal_draws()
+                if code is None:
+                    # The first check starts with the latest published monthly draw.
+                    code = max((draw for draw in draws if draw.startswith("V_MT_")), default=next(iter(draws)))
+                if code not in draws:
+                    raise ValueError("Deze trekking staat niet in de officiële uitslagchecker.")
+                result = await self._fetch_vrienden_personal(iban, code, draws[code])
+            except SourceFormatError:
+                self.errors["vrienden_personal"] = "Persoonlijke controle niet gelukt."
+                raise
+            if iban != existing_iban:
+                # A replacement starts its own history. Keep completed results on the old account.
+                updated = {key: value for key, value in self.vrienden_private.items() if key != account_id}
+                account_id = f"vrienden-personal-{uuid4().hex}"
+                updated[account_id] = {"iban": iban, "known_draws": list(draws)}
+                await self.vrienden_iban_store.async_save({"accounts": updated})
+                self.vrienden_private = updated
+            self.errors.pop("vrienden_personal", None)
+            await self._record_vrienden_personal([(account_id, iban[-4:], result)])
+            return result, account_id
+
+    async def _poll_vrienden_personal(self, now):
+        if not self.vrienden_private or self.vrienden_personal_lock.locked():
+            return
+        if self.vrienden_personal_poll and now - self.vrienden_personal_poll < timedelta(hours=6):
+            return
+        async with self.vrienden_personal_lock:
+            self.vrienden_personal_poll = now
+            try:
+                draws = await self.vrienden_personal_draws()
+            except SourceFormatError:
+                self.errors["vrienden_personal"] = "Persoonlijke controle niet gelukt."
+                return
+            results = []
+            failed = False
+            tickets = self.data.get("vrienden_personal_results", {})
+            for account_id, row in self.vrienden_private.items():
+                history = tickets.get(account_id, {}).get("history", {})
+                checked = set(row["known_draws"]) | set(history)
+                for code, label in draws.items():
+                    if code in checked:
+                        continue
+                    iban = row["iban"]
+                    try:
+                        result = await self._fetch_vrienden_personal(iban, code, label)
+                    except SourceFormatError:
+                        failed = True
+                    else:
+                        results.append((account_id, iban[-4:], result))
+            await self._record_vrienden_personal(results)
+            if failed:
+                self.errors["vrienden_personal"] = "Een persoonlijke controle is niet gelukt."
+            else:
+                self.errors.pop("vrienden_personal", None)
+
+    async def _vrienden_source(self, url, now, force, interval, parser, *, hourly=False):
+        polled = self.vrienden_polls.get(url)
+        elapsed = now.astimezone(UTC) - polled.astimezone(UTC) if polled else interval
+        new_hour = hourly and polled and now.strftime("%Y%m%d%H%z") != polled.strftime("%Y%m%d%H%z")
+        if force or (elapsed >= (INTERVAL if url in self.vrienden_errors or new_hour else interval)):
+            self.vrienden_polls[url] = now
+            try:
+                self.vrienden_pages[url] = parser(await self._get_page(url))
+            except _SOURCE_ERRORS:
+                self.vrienden_errors.add(url)
+            else:
+                self.vrienden_errors.discard(url)
+        return self.vrienden_pages.get(url)
+
+    async def _vrienden(self, tickets, now, force):
+        today = now.date()
+        lots = [ticket for ticket in tickets if ticket["vrienden_kind"] == "lot"]
+        bingo = [
+            ticket for ticket in tickets if ticket["vrienden_kind"] == "bingo"
+            and ticket["draw_date"] <= today.isoformat()
+            and (ticket.get("play_mode") == "subscription" or ticket["result"]["status"] == "waiting")
+        ]
+        requests = {}
+        if lots:
+            requests[vrienden.HOURLY] = (timedelta(hours=1), vrienden.parse_hourly)
+            requests[vrienden.RESULTS] = (
+                timedelta(hours=1),
+                lambda html: (vrienden.parse_daily(html, today), vrienden.daily_archive_urls(html)),
+            )
+        if bingo:
+            requests[vrienden.BINGO] = (timedelta(hours=1), lambda html: vrienden.parse_bingo(html, today))
+            if any(ticket["draw_date"] < (today - timedelta(days=today.weekday())).isoformat() for ticket in bingo):
+                requests[vrienden.BINGO_ARCHIVE] = (timedelta(hours=6), lambda html: vrienden.parse_bingo(html, today))
+        if lots:
+            requests[vrienden.SCHEDULE] = (timedelta(days=1), lambda html: vrienden.parse_extra_draws(html, today))
+        pages = await gather(*(self._vrienden_source(
+            url, now, force, interval, parser, hourly=url == vrienden.HOURLY,
+        ) for url, (interval, parser) in requests.items()))
+        fetched = dict(zip(requests, pages, strict=True))
+        if schedule := fetched.get(vrienden.SCHEDULE):
+            existing = {(draw["key"], draw["draw"]): draw for draw in self.data["vrienden_draws"]}
+            existing.update({(draw["key"], draw["draw"]): draw for draw in schedule})
+            self.data["vrienden_draws"] = sorted(existing.values(), key=lambda draw: draw["publication"], reverse=True)
+        for ticket in lots:
+            # Personal results remain available through the official checker.
+            extra_rounds = [draw for draw in self.data["vrienden_draws"] if draw["key"] in ticket["vrienden_extras"]]
+            ticket["vrienden_calendar"] = extra_rounds
+
+        changes = []
+        by_number = {ticket["number"]: ticket for ticket in lots}
+        daily, archive_urls = fetched.get(vrienden.RESULTS) or ([], [])
+        historical = []
+        for start in range(0, len(archive_urls), 4):
+            batch = archive_urls[start:start + 4]
+            historical.extend(await gather(*(self._vrienden_source(
+                url, now, force, timedelta(days=1), lambda html, url=url: vrienden.parse_daily(html, today, url),
+            ) for url in batch)))
+        for entries in (fetched.get(vrienden.HOURLY), daily, *historical):
+            for number, result in entries or []:
+                if number in by_number:
+                    changes.append((by_number[number], result))
+        rounds = {
+            day: (url, balls) for url in (vrienden.BINGO_ARCHIVE, vrienden.BINGO)
+            for day, balls in (fetched.get(url) or {}).items()
+        }
+        for ticket in bingo:
+            dates = [ticket["draw_date"]]
+            if ticket.get("play_mode") == "subscription":
+                dates = sorted(day for day in rounds if ticket["draw_date"] <= day <= today.isoformat()
+                               and day not in ticket.get("history", {}))
+            for day in dates:
+                if day in rounds:
+                    url, balls = rounds[day]
+                    changes.append((ticket, vrienden.match_bingo({**ticket, "draw_date": day}, balls, url)))
+        if any(url in self.vrienden_errors for url in (*requests, *archive_urls)):
+            self.errors["vrienden"] = "Een openbare VriendenLoterij-bron is tijdelijk niet beschikbaar."
+        else:
+            self.errors.pop("vrienden", None)
+        if requests and any(page is not None for page in pages):
+            self.last_checked["vrienden"] = now.isoformat()
+        return changes
+
     def _apply(self, product, changes, now=None):
         settings = self.data["settings"]
         mode = settings.get("mode", "off")
         eligible = {}
         celebrations = []
+        prior_personal_wins = {
+            period for entry in self.data.get("vrienden_personal_results", {}).values()
+            for period, saved in entry["history"].items() if saved["status"] == "won"
+        } if product == "vrienden" else set()
         for ticket, result in changes:
             previous = ticket["result"]
             history = ticket.setdefault("history", {})
             period = result["period"]
-            if product in NUMBER_GAMES or (product == "eurojackpot" and ticket.get("play_mode") == "subscription"):
+            if ticket.get("vrienden_kind") == "personal":
+                saved = history.get(period)
+                if saved and saved["status"] == "won":
+                    continue
+                history[period] = result
+                if previous is None or result["draw_month"] >= previous["draw_month"]:
+                    ticket["result"] = result
+                is_new = result["status"] == "won" and period not in prior_personal_wins
+            elif product == "vrienden":
+                today = (now or dt_util.now(NL)).date()
+                if period in history:
+                    continue
+                cutoff = (today - timedelta(days=364)).isoformat()
+                if period < cutoff:
+                    continue
+                history[period] = result
+                if previous["status"] == "waiting" or period >= previous["period"]:
+                    ticket["result"] = result
+                for old_period in tuple(history):
+                    if old_period < cutoff:
+                        del history[old_period]
+                is_new = ticket["added"] <= period and period >= (today - timedelta(days=1)).isoformat()
+            elif product in NUMBER_GAMES or (product == "eurojackpot" and ticket.get("play_mode") == "subscription"):
                 historical = history.get(period)
                 today = (now or dt_util.now(NL)).date()
                 is_new = (
@@ -685,7 +978,11 @@ class LotteryTracker:
                     is_new = previous and previous["period"] != period
                 else:
                     is_new = previous["status"] == "waiting" and ticket["added"] <= period
-            if result["status"] not in ("won", "postcode_win", "none"):
+            recurring_bingo = ticket["product"] == "vrienden" and ticket.get("vrienden_kind") == "bingo" and ticket.get("play_mode") == "subscription"
+            if recurring_bingo:
+                if not result.get("bingo_match"):
+                    continue
+            elif result["status"] not in ("won", "postcode_win", "none"):
                 continue
             if is_new:
                 eligible.setdefault(result["period"], []).append(result)
@@ -701,9 +998,14 @@ class LotteryTracker:
                     "overlay": bool(settings.get("overlay")), "sound": bool(settings.get("sound")),
                     "url": f"/{PANEL}?trekking={key}",
                 })
-            if mode == "off" or (not winners and mode == "wins"):
+            bingo_match = any(item.get("bingo_match") for item in results)
+            if mode == "off" or (not winners and not bingo_match and mode == "wins"):
                 continue
-            if product == "postcode":
+            if bingo_match and not winners:
+                summary = "Bingo-match voor je vaste getallen. Controleer je kaart van deze week"
+            elif results[0]["period"].startswith("V_"):
+                summary = "Prijs gevonden in je persoonlijke uitslag"
+            elif product == "postcode":
                 summary = "Prijs gevonden voor je postcode" if winners else "Geen openbare postcodeprijs gevonden"
             elif product == "staats":
                 summary = "Prijs gevonden bij je Staatsloten" if winners else "Geen prijs op je loten"
@@ -763,7 +1065,9 @@ class LotteryTracker:
                     self.errors.pop(product, None)
                     continue
                 try:
-                    if product in NUMBER_GAMES:
+                    if product == "vrienden":
+                        changes = await self._vrienden(tickets, now, force)
+                    elif product in NUMBER_GAMES:
                         changes = await self._number_game(product, tickets, now, force)
                     else:
                         changes = await existing_fetch[product](tickets, now, force)
@@ -775,7 +1079,8 @@ class LotteryTracker:
                 if changes:
                     celebrations.extend(self._apply(product, changes, now))
                     self.last_checked[product] = now.isoformat()
-                self.errors.pop(product, None)
+                if product != "vrienden":
+                    self.errors.pop(product, None)
             await self.store.async_save(self.data)
             for celebration in celebrations:
                 for listener in tuple(self.celebration_listeners):
@@ -783,3 +1088,4 @@ class LotteryTracker:
             await self._deliver()
         await gather(*(self._refresh_jackpot(now, product) for product in JACKPOT_SOURCES))
         await self._archive_postcode(now)
+        await self._poll_vrienden_personal(now)
