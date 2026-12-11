@@ -1,4 +1,7 @@
 {
+  "domain": "mijn_loten",
+  "name": "Nederlandse Loterijen",
+  "categories": ["productivity_information"],
   "codeowners": ["@EmielZo"],
   "config_flow": true,
   "dependencies": [
@@ -8,10 +11,8 @@
     "websocket_api"
   ],
   "documentation": "https://github.com/EmielZo/nederlandse-loterijen#readme",
-  "domain": "mijn_loten",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/EmielZo/nederlandse-loterijen/issues",
-  "name": "Nederlandse Loterijen",
   "version": "0.13.3"
 }

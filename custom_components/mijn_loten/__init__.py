@@ -6,11 +6,14 @@ import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import callback
+from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.storage import Store
 
 from .results import POSTCODE_DRAW_CODES, STAATS_GROUPS
 from .runtime import DOMAIN, INTERVAL, LEGACY_PANEL, NAME, PANEL, SOURCES, LotteryTracker
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
 CARD_MODULE = f"{CARD_URL}?v=0.13.3"
