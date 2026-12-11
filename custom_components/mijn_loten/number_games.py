@@ -12,7 +12,7 @@ LOTTO_HOME = "https://lotto.nederlandseloterij.nl/"
 MILLION_PATTERN = re.compile(r"[0-9]{5}[A-Z]")
 MILLION_API = "https://miljoenenspel-api.nederlandseloterij.nl/api/draw-results/"
 NUMBER_GAMES = {"lotto": "Lotto", "luckyday": "Lucky Day", "miljoenenspel": "Miljoenenspel"}
-PUBLISH_TIMES = {"lotto": (21, 0), "luckyday": (19, 0), "miljoenenspel": (21, 30)}
+PUBLISH_TIMES = {"eurojackpot": (22, 0), "lotto": (21, 0), "luckyday": (19, 0), "miljoenenspel": (21, 30)}
 # Integer entries are multipliers. "free" represents a free entry of equal value.
 # Indexed by (numbers played, numbers matched).
 LUCKY_PRIZES = {

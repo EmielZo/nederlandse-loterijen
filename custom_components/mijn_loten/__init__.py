@@ -16,7 +16,7 @@ from .runtime import DOMAIN, INTERVAL, LEGACY_PANEL, NAME, PANEL, SOURCES, Lotte
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.13.3"
+CARD_MODULE = f"{CARD_URL}?v=0.13.4"
 
 
 async def async_setup(hass, config):
