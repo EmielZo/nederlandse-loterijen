@@ -6,6 +6,8 @@ Gemaakt door [Emiel Zo](https://github.com/EmielZo), met hulp van ChatGPT.
 
 Voeg Staatsloten, postcodes en loten van Eurojackpot, Lotto, Lucky Day en Miljoenenspel toe in Home Assistant. Nederlandse Loterijen controleert openbare trekkingsuitslagen en kan een melding sturen naar de Home Assistant-app. Als je erop tikt, opent Home Assistant de bijbehorende trekking met de prijsdetails en een link naar de officiële uitslag.
 
+Met **Lees screenshot** vult de kaart leesbare lotnummers of speelrijen voor je in. Controleer de voorgestelde gegevens en sla daarna je lot op.
+
 [Bekijk de controletijden per loterij en wanneer je een melding krijgt](docs/uitslagcontrole.md).
 
 ![Overzicht van zes loterijen met fictieve lotgegevens en voorbeeldbedragen](docs/screenshots/01-overzicht.png)
