@@ -1,7 +1,7 @@
 """Regression tests for prize matching, public availability and mobile notifications."""
 
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import date, datetime
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -49,6 +49,36 @@ def test_eurojackpot_date_and_prizes():
     win = match_eurojackpot(draw, {"euro_numbers": [3, 5, 7, 11, 33], "euro_bonus": [10, 11]})
     assert win["details"] == ["€ 19,80", "2 van 5 getallen en 1 van 2 bonusgetallen goed"]
     assert win["url"] == f"{EUROJACKPOT_URL}?date=2026-12-08"
+
+
+async def test_recurring_eurojackpot_checks_both_draws_and_notifies_once_per_draw(hass):
+    tracker = LotteryTracker(hass, None)
+    await tracker.load()
+    tracker.data["settings"].update(mode="all", targets=["mobile_app_test"])
+    data = {
+        "draw_date": "2026-12-08", "play_mode": "subscription", "weekdays": [1, 4],
+        "euro_numbers": [3, 5, 7, 11, 33], "euro_bonus": [10, 11],
+    }
+    today = date(2026, 12, 8)
+    with pytest.raises(ValueError, match="vaste speeldagen"):
+        await tracker._add_eurojackpot({**data, "weekdays": [4]}, today)
+    await tracker._add_eurojackpot(data, today)
+    with pytest.raises(ValueError, match="staat al"):
+        await tracker._add_eurojackpot({**data, "draw_date": "2026-12-11", "play_mode": "single"}, today)
+    tickets = list(tracker.data["tickets"].values())
+    assert len(tickets) == 1
+    with patch.object(tracker, "_get_page", AsyncMock(side_effect=lambda url, **_: eurojackpot_page(url[-10:]))) as fetch:
+        for day in ("2026-12-08", "2026-12-11"):
+            before = datetime.fromisoformat(f"{day}T21:59:00+01:00")
+            after = datetime.fromisoformat(f"{day}T22:10:00+01:00")
+            assert await tracker._eurojackpot(tickets, before, False) == []
+            changes = await tracker._eurojackpot(tickets, after, False)
+            tracker._apply("eurojackpot", changes, after)
+            assert await tracker._eurojackpot(tickets, after, False) == []
+        assert fetch.await_count == 2
+    assert list(tickets[0]["history"]) == ["2026-12-08", "2026-12-11"]
+    assert all(result["status"] == "won" for result in tickets[0]["history"].values())
+    assert set(tracker.data["outbox"]) == {"eurojackpot-2026-12-08", "eurojackpot-2026-12-11"}
 
 
 def poule_payload(status, share):
@@ -276,7 +306,7 @@ async def test_setup_storage_and_clickable_notification(
     assert panels["nederlandse-loterijen"].sidebar_title == "Nederlandse Loterijen"
     assert panels["mijn-loten"].require_admin
     assert panels["mijn-loten"].sidebar_title is None
-    assert f"{CARD_URL}?v=0.13.3" in hass.data[DATA_EXTRA_MODULE_URL].urls
+    assert f"{CARD_URL}?v=0.13.4" in hass.data[DATA_EXTRA_MODULE_URL].urls
 
     http = await aiohttp_client(hass.http.app)
     response = await http.get(CARD_URL)
@@ -503,7 +533,7 @@ async def test_setup_storage_and_clickable_notification(
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert "nederlandse-loterijen" not in hass.data["frontend_panels"]
     assert "mijn-loten" not in hass.data["frontend_panels"]
-    assert f"{CARD_URL}?v=0.13.3" not in hass.data[DATA_EXTRA_MODULE_URL].urls
+    assert f"{CARD_URL}?v=0.13.4" not in hass.data[DATA_EXTRA_MODULE_URL].urls
     hass.config_entries.async_update_entry(entry, title="Mijn Loten")
     assert await hass.config_entries.async_setup(entry.entry_id)
     assert entry.title == "Nederlandse Loterijen"

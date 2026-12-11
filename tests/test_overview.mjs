@@ -51,6 +51,22 @@ test("legacy links keep their draw filter and new notifications use the renamed 
   assert.equal(exampleNotification("lotto", true).data.url, "/nederlandse-loterijen?mijn_loten_test=lotto&testgeluid=1");
 });
 
+test("a recurring Eurojackpot ticket moves to the next selected draw and keeps its older result", () => {
+  const first = { status: "won", period: "2026-12-08" };
+  const ticket = {
+    product: "eurojackpot", draw_date: first.period, play_mode: "subscription", weekdays: [1, 4],
+    history: { [first.period]: first },
+  };
+  const before = ticketDraws([{ ticket, result: first }], "2026-12-11");
+  assert.equal(before.current[0].result, first);
+  const after = ticketDraws([{ ticket, result: first }], "2026-12-12");
+  assert.equal(after.current[0].day, "2026-12-15");
+  assert.equal(after.current[0].result, null);
+  assert.equal(after.previous.get(first.period)[0].result, first);
+  const fridayOnly = { ...ticket, weekdays: [4] };
+  assert.equal(ticketDraws([{ ticket: fridayOnly, result: first }], "2026-12-12").current[0].day, "2026-12-18");
+});
+
 test("the overview keeps published results until the end of the third following day", () => {
   assert.equal(recentResult("2026-12-08", "2026-12-08"), true);
   assert.equal(recentResult("2026-12-08", "2026-12-11"), true);
