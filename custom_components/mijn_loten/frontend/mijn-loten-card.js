@@ -66,6 +66,7 @@ const STYLES = `
   }
   .hero-art.many-providers .hero-ticket img { height: 41px; max-width: 100%; transform: none; }
   .hero-art.many-providers .logo-fallback { font-size: .73rem; text-align: center; }
+  .hero-ticket.vrienden, .brand-tile.vrienden { background: white; color: #003884; }
   .hero-ticket.lotto, .brand-tile.lotto { background: #ffe658; color: #141414; }
   .hero-ticket.luckyday, .brand-tile.luckyday { background: #fff; color: #8533a6; }
   .hero-ticket.miljoenenspel, .brand-tile.miljoenenspel { background: #fff; color: #12527a; }
@@ -223,6 +224,7 @@ const STYLES = `
   .entry form { padding: 20px 21px 19px; }
   .entry .actions { justify-content: flex-end; border-top: 1px solid var(--ml-line); padding-top: 13px; }
   .entry .fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .iban-actions { display: flex; flex-wrap: wrap; gap: 7px; }
   .entry-feedback:empty { display: none; }
   .entry-feedback { margin-top: 12px; }
   .lottery-options { display: grid; gap: 7px; margin: 12px 0; }
@@ -297,21 +299,25 @@ const NUMBER_GAMES = {
   luckyday: { name: "Lucky Day", entry: "Lucky Day-loten toevoegen", weekly: false },
   miljoenenspel: { name: "Miljoenenspel", entry: "Miljoenenspel-loten toevoegen", weekly: true },
 };
+const VRIENDEN_EXTRAS = { pasen: "Paastrekking", herfst: "Herfsttrekking", kerst: "Kersttrekking" };
+const VRIENDEN_RESULTS = "https://www.vriendenloterij.nl/uitslagen/";
 const PRODUCT = {
   staats: "Staatsloterij", postcode: "Postcode Loterij", eurojackpot: "Eurojackpot",
   ...Object.fromEntries(Object.entries(NUMBER_GAMES).map(([id, game]) => [id, game.name])),
+  vrienden: "VriendenLoterij",
 };
-const ADD_TITLE = { staats: "Staatslot toevoegen", postcode: "Postcode toevoegen", eurojackpot: "Eurojackpot-lot toevoegen",
+const ADD_TITLE = { vrienden: "VriendenLoterij-deelname toevoegen", staats: "Staatslot toevoegen", postcode: "Postcode toevoegen", eurojackpot: "Eurojackpot-lot toevoegen",
   ...Object.fromEntries(Object.entries(NUMBER_GAMES).map(([id, game]) => [id, game.entry])) };
-const RESULT_KEY = /^(staats|postcode|eurojackpot|lotto|luckyday|miljoenenspel)-(\d{4}-\d{2}-\d{2}|P_(?:MT|ET|BG)_P\d{6})$/;
+const RESULT_KEY = /^(staats|postcode|eurojackpot|lotto|luckyday|miljoenenspel|vrienden)-(\d{4}-\d{2}-\d{2}(?:-(?:uurprijs-\d{4}|dagprijs|weekprijs|maandhoofdprijs))?|P_(?:MT|ET|BG)_P\d{6}|V_(?:MT|ET)_V\d{6})$/;
 const PANEL_PATH = "/nederlandse-loterijen";
 const LEGACY_PANEL_PATH = "/mijn-loten";
-const SCREENSHOT_MODULE = "/mijn_loten_static/screenshot-ocr.mjs?v=0.13.4";
+const SCREENSHOT_MODULE = "/mijn_loten_static/screenshot-ocr.mjs?v=0.14.0-dev.3";
 const SCREENSHOT_NUMBER_TYPES = {
   poule: ["Poulespel-nummer", "Poulespel-nummers"],
   staats: ["lotnummer", "lotnummers"],
   "staats-bundle": ["lotnummer", "lotnummers"],
   miljoenenspel: ["lotnummer", "lotnummers"],
+  vrienden: ["lotnummer", "lotnummers"],
 };
 const PRIZE_PREFERENCE = "mijn_loten_show_prizes";
 const POSTCODE_DRAW = {
@@ -508,9 +514,13 @@ function ticketDraws(entries, today) {
   for (const { ticket, result } of entries) {
     const results = new Map(Object.entries(ticket.history || {}));
     if (result?.period && result.status !== "waiting") results.set(result.period, result);
+    const eurojackpot = ticket.product === "eurojackpot";
+    const nextEuroDraw = (day) => nextNumberGameDate(
+      { draw_date: day, weekdays: EURO_WEEKDAYS.both }, shiftDate(day, 1),
+    );
     let shown = false;
     for (const [day, outcome] of [...results].sort(([left], [right]) => right.localeCompare(left))) {
-      if (recentResult(day, today)) {
+      if (recentResult(day, today) && (!eurojackpot || today < nextEuroDraw(day))) {
         current.push({ ticket, result: outcome, day });
         shown = true;
       } else {
@@ -523,7 +533,13 @@ function ticketDraws(entries, today) {
       const day = nextNumberGameDate(ticket, today);
       if (day) current.push({ ticket, result: null, day });
     } else if (!result || result.status === "waiting") {
-      current.push({ ticket, result, day: result?.period || ticket.draw_date });
+      const day = result?.period || ticket.draw_date;
+      if (eurojackpot && day && today >= nextEuroDraw(day)) {
+        if (!previous.has(day)) previous.set(day, []);
+        previous.get(day).push({ ticket, result });
+      } else {
+        current.push({ ticket, result, day });
+      }
     } else if (NUMBER_GAMES[ticket.product]) {
       const day = nextNumberGameDate(ticket, today);
       if (day) current.push({ ticket, result: null, day });
@@ -738,6 +754,36 @@ class MijnLotenCard extends HTMLElement {
                       </label>`).join("")}
                   </div>
                 </fieldset>
+                <fieldset id="vrienden-fields" class="full-width fields" hidden disabled>
+                  <legend>VriendenLoterij</legend>
+                  <label>Soort deelname<select name="vrienden_kind">
+                    <option value="lot">VriendenLoterij-lotnummers</option>
+                    <option value="bingo">Eredivisie Bingo</option>
+                  </select></label>
+                  <label id="vrienden-lot-input" class="full-width">Lotnummers, één per regel
+                    <textarea name="vrienden_numbers" spellcheck="false" maxlength="400" placeholder="12345-AB"></textarea>
+                    <span class="notice">Uur-, dag- en weekprijzen worden vergeleken met de openbare winnaarslijst. Vul alleen lotnummers in.</span>
+                  </label>
+                  <fieldset id="vrienden-extra-input" class="full-width draw-options">
+                    <legend>Extra trekkingen die je volgt</legend>
+                    ${Object.entries(VRIENDEN_EXTRAS).map(([kind, label]) => `
+                      <label class="check"><input name="vrienden_${kind}" type="checkbox">
+                        <span>${label}<span id="vrienden-date-${kind}" class="subtitle"></span></span></label>`).join("")}
+                  </fieldset>
+                  <label id="vrienden-bingo-mode">Bingo-weken
+                    <select name="vrienden_bingo_mode">
+                      <option value="single">Eén week</option>
+                      <option value="subscription">Doorlopend dezelfde getallen</option>
+                    </select>
+                  </label>
+                  <label id="vrienden-bingo-date">Maandag waarop de Bingo-uitslag verschijnt
+                    <input type="date" name="vrienden_bingo_date">
+                  </label>
+                  <label id="vrienden-bingo-input" class="full-width">De 15 getallen op je Bingokaart
+                    <textarea name="vrienden_bingo" maxlength="70" placeholder="1 2 3 …"></textarea>
+                    <span class="notice" id="vrienden-bingo-hint">Voeg per week elke kaart afzonderlijk toe.</span>
+                  </label>
+                </fieldset>
                 <label id="numbers-field" class="full-width" hidden>
                   <span id="numbers-label">Lotnummers</span>
                   <textarea name="numbers" spellcheck="false" maxlength="2200"></textarea>
@@ -746,6 +792,42 @@ class MijnLotenCard extends HTMLElement {
               <div id="entry-feedback" class="entry-feedback" aria-live="polite"></div>
               <div class="actions">
                 <button id="submit-ticket" type="submit" class="primary">Staatslot toevoegen</button>
+              </div>
+            </form>
+          </dialog>
+          <dialog id="vrienden-personal" class="entry" aria-labelledby="vrienden-personal-title">
+            <header class="entry-heading">
+              <div id="vrienden-personal-logo"></div>
+              <h3 id="vrienden-personal-title">Persoonlijke uitslag met IBAN</h3>
+              <button id="vrienden-personal-close" type="button" aria-label="IBAN-venster sluiten">×</button>
+            </header>
+            <form id="vrienden-personal-form">
+              <p class="notice">Home Assistant bewaart je IBAN lokaal en stuurt het rechtstreeks naar de VriendenLoterij. Doorlopend controleren begint bij de laatst gepubliceerde maandtrekking en volgt daarna nieuwe maand- en extra trekkingen.</p>
+              <div class="fields">
+                <label id="vrienden-iban-account-field" hidden>Opgeslagen IBAN
+                  <select name="account"></select>
+                </label>
+                <div id="vrienden-iban-account-actions" class="full-width iban-actions" hidden>
+                  <button id="vrienden-iban-add" type="button">IBAN toevoegen</button>
+                  <button id="vrienden-iban-replace" type="button">Geselecteerd IBAN vervangen</button>
+                </div>
+                <label id="vrienden-iban-field"><span id="vrienden-iban-label">Nederlands IBAN</span>
+                  <input type="password" name="iban" autocomplete="off" spellcheck="false" maxlength="60">
+                </label>
+                <label>Controle
+                  <select name="personal_mode">
+                    <option value="automatic">Doorlopend</option>
+                    <option value="manual">Specifieke trekking</option>
+                  </select>
+                </label>
+                <label id="vrienden-personal-draw" hidden>Trekking
+                  <select name="draw" disabled></select>
+                </label>
+              </div>
+              <p id="vrienden-personal-status" class="notice" role="status"></p>
+              <div class="actions">
+                <button id="vrienden-iban-submit" type="submit" class="primary">Doorlopende controle inschakelen</button>
+                <button id="vrienden-iban-disable" type="button" hidden>Stop controle en wis IBAN</button>
               </div>
             </form>
           </dialog>
@@ -806,6 +888,23 @@ class MijnLotenCard extends HTMLElement {
       art.hidden = product !== "staats" && product !== "postcode";
       this.$("hero-art").append(art);
     }
+    this.ticketForm.elements.vrienden_kind.addEventListener("change", () => this.updateForm());
+    this.ticketForm.elements.vrienden_bingo_mode.addEventListener("change", () => this.updateForm());
+    this.$("vrienden-personal-close").addEventListener("click", () => this.$("vrienden-personal").close());
+    this.$("vrienden-personal").addEventListener("close", () => {
+      this.$("vrienden-personal-form").elements.iban.value = "";
+    });
+    this.$("vrienden-personal-form").addEventListener("submit", (event) => this.submitPersonal(event));
+    this.$("vrienden-personal-form").elements.personal_mode.addEventListener("change", () => this.updatePersonalMode());
+    const personalAccount = this.$("vrienden-personal-form").elements.account;
+    personalAccount.addEventListener("change", () => this.updatePersonalForm());
+    this.$("vrienden-iban-add").addEventListener("click", () => {
+      personalAccount.value = "";
+      this.updatePersonalForm();
+    });
+    this.$("vrienden-iban-replace").addEventListener("click", () => this.updatePersonalForm(true));
+
+    this.$("vrienden-iban-disable").addEventListener("click", () => this.disablePersonal());
     this.ticketForm.elements.lot_type.addEventListener("change", () => this.updateForm());
     this.ticketForm.elements.euro_kind.addEventListener("change", () => this.updateForm());
     this.ticketForm.elements.euro_play_mode.addEventListener("change", () => this.updateForm());
@@ -912,6 +1011,16 @@ class MijnLotenCard extends HTMLElement {
         this.$(`date-${kind}`).textContent = available ? POSTCODE_DATE_LABEL.format(new Date(draw.date)) :
           (saved ? "Opgeslagen keuze" : "");
       }
+    } else if (product === "vrienden") {
+      const today = amsterdamDate();
+      const monday = new Date(`${today}T12:00:00Z`);
+      monday.setUTCDate(monday.getUTCDate() + ((8 - monday.getUTCDay()) % 7));
+      form.vrienden_bingo_date.value = monday.toISOString().slice(0, 10);
+      for (const kind of Object.keys(VRIENDEN_EXTRAS)) {
+        const draw = this.lastSnapshot?.vrienden_draws?.find((round) => round.key === kind && round.publication >= today);
+        this.$(`vrienden-date-${kind}`).textContent = draw
+          ? `Uitslag ${POSTCODE_DATE_LABEL.format(new Date(draw.publication))}` : "";
+      }
     } else {
       form.draw_date.replaceChildren(new Option("Kies een trekking", ""));
       if (NUMBER_GAMES[product]) {
@@ -982,9 +1091,11 @@ class MijnLotenCard extends HTMLElement {
       });
       if (this.screenshotController !== controller || this.$("screenshot-import").hidden) return;
       if (!rows.length) {
-        this.screenshotStatus(numberType ?
-          `Geen ${numberType[0]} gevonden. Snijd het screenshot bij tot de ${numberType[1]} of vul ze handmatig in.` :
-          "Geen volledige speelrij gevonden. Snijd het screenshot bij tot de getallen of vul ze handmatig in.");
+        this.screenshotStatus(game === "vrienden-bingo" ?
+          "Geen kaart met 15 verschillende getallen gevonden. Snijd het screenshot bij tot één Bingokaart of vul de getallen zelf in." :
+          numberType ?
+            `Geen ${numberType[0]} gevonden. Snijd het screenshot bij tot de ${numberType[1]} of vul ze handmatig in.` :
+            "Geen volledige speelrij gevonden. Snijd het screenshot bij tot de getallen of vul ze handmatig in.");
         return;
       }
       const suggestions = new Set();
@@ -1029,10 +1140,13 @@ class MijnLotenCard extends HTMLElement {
             "Controleer de trekking, het lotdeel en of je met XL meespeelt.",
           "staats-bundle": "Controleer of alle lotnummers van je bundel compleet zijn. Je kunt nog een screenshot toevoegen.",
           miljoenenspel: "Controleer de cijfers, de eindletters en de trekkingsdatum.",
+          vrienden: "Controleer de vijf cijfers en twee eindletters per lotnummer.",
         };
         const dateHint = fields.date && !suggestions.has("trekkingsdatum") ?
           " De herkende trekkingsdatum staat niet in de lijst." : "";
         this.screenshotStatus(`${summary}${proposed}${dateHint} ${details[game]}`);
+      } else if (game === "vrienden-bingo") {
+        this.screenshotStatus("15 bingogetallen ingevuld. Vergelijk ze met je kaart en kies de juiste Bingo-uitslagdatum.");
       } else {
         const summary = filled === 1 ? "1 speelrij ingevuld." : `${filled} speelrijen ingevuld.`;
         const limit = filled < rows.length ? " De lijst heeft de maximale lengte bereikt." : "";
@@ -1068,14 +1182,19 @@ class MijnLotenCard extends HTMLElement {
       this.$("screenshot-single-choice").hidden = rows.length < 2;
       return 1;
     }
+    if (game === "vrienden-bingo") {
+      form.vrienden_bingo.value = rows[0].numbers.join(" ");
+      return 1;
+    }
     if (SCREENSHOT_NUMBER_TYPES[game]) {
       const [field, separator, maximum] = {
         poule: [form.euro_poule_codes, /[\s,;]+/, 30],
         "staats-bundle": [form.numbers, /[\r\n,;]+/, BUNDLE[form.lot_type.value]?.[1]],
         miljoenenspel: [form.million_codes, /[\r\n,;]+/, 100],
+        vrienden: [form.vrienden_numbers, /[\r\n,;]+/, 30],
       }[game];
       const existing = field.value.split(separator).map((code) => code.trim()).filter(Boolean);
-      const canonical = (code) => code.replace(/\s+/g, "").toUpperCase();
+      const canonical = (code) => code.replace(game === "vrienden" ? /[\s–—-]+/g : /\s+/g, "").toUpperCase();
       const known = new Set(existing.map(canonical));
       const additions = rows.filter((code) => !known.has(canonical(code))).slice(0, Math.max(0, maximum - existing.length));
       if (additions.length) field.value = [...existing, ...additions].join("\n");
@@ -1275,6 +1394,21 @@ class MijnLotenCard extends HTMLElement {
     const numberGame = Boolean(NUMBER_GAMES[state.product.value]);
     const million = state.product.value === "miljoenenspel";
     const postcode = state.product.value === "postcode";
+    const vrienden = state.product.value === "vrienden";
+    const bingo = vrienden && state.vrienden_kind.value === "bingo";
+    this.$("vrienden-fields").hidden = !vrienden;
+    this.$("vrienden-fields").disabled = !vrienden;
+    this.$("vrienden-lot-input").hidden = bingo;
+    this.$("vrienden-extra-input").hidden = bingo;
+    this.$("vrienden-bingo-mode").hidden = !bingo;
+    this.$("vrienden-bingo-date").hidden = !bingo;
+    this.$("vrienden-bingo-hint").textContent = state.vrienden_bingo_mode.value === "subscription"
+      ? "Vergelijk elke week je officiële kaart. Een match met vaste getallen is nog geen bevestigde prijs."
+      : "Voeg per week elke kaart afzonderlijk toe.";
+    this.$("vrienden-bingo-input").hidden = !bingo;
+    state.vrienden_numbers.required = vrienden && !bingo;
+    state.vrienden_bingo_date.required = bingo;
+    state.vrienden_bingo.required = bingo;
     const poule = eurojackpot && state.euro_kind.value === "poule";
     const euroPlays = eurojackpot && !poule;
     const euroRecurring = euroPlays && state.euro_play_mode.value === "subscription";
@@ -1282,6 +1416,7 @@ class MijnLotenCard extends HTMLElement {
     const screenshotKind = {
       eurojackpot: poule ? "poule" : "eurojackpot", staats: bundle ? "staats-bundle" : "staats",
       lotto: "lotto", luckyday: "luckyday", miljoenenspel: "miljoenenspel",
+      vrienden: bingo ? "vrienden-bingo" : "vrienden",
     }[state.product.value] || null;
     this.$("screenshot-import").hidden = !screenshotKind;
     if (this.screenshotKind !== screenshotKind) {
@@ -1292,9 +1427,10 @@ class MijnLotenCard extends HTMLElement {
       this.screenshotStatus("");
       this.$("screenshot-preview").hidden = !screenshotKind || this.screenshotPreviewKind !== screenshotKind;
       const numberType = SCREENSHOT_NUMBER_TYPES[screenshotKind];
-      const field = numberType?.[1] || "speelrijen";
+      const field = numberType?.[1] || (bingo ? "15 getallen op één Bingokaart" : "speelrijen");
       this.$("screenshot-help").textContent = `Gebruik een scherp screenshot van de ${field}. Je afbeelding blijft op dit apparaat.`;
-      const reviewLabel = ["staats", "staats-bundle", "luckyday"].includes(screenshotKind) ? "gegevens" : field;
+      const reviewLabel = ["staats", "staats-bundle", "luckyday"].includes(screenshotKind) ? "gegevens" :
+        (bingo ? "15 bingogetallen" : field);
       this.$("screenshot-review-text").textContent = `Ik heb de ingelezen ${reviewLabel} gecontroleerd`;
       this.$("screenshot-single-choice").hidden = screenshotKind !== "staats" ||
         this.$("screenshot-single-select").options.length < 2;
@@ -1309,7 +1445,7 @@ class MijnLotenCard extends HTMLElement {
     state.name.placeholder = numberGame ? "Bijv. Mijn zaterdagloten" :
       (eurojackpot ? "Bijv. Vrijdaglot" : (staats ? "Bijv. Oudejaarslot" : "Bijv. Thuis"));
     state.draw_date.required = staats || euroPlays || numberGame;
-    state.number.required = !bundle && !eurojackpot && !numberGame;
+    state.number.required = !bundle && !eurojackpot && !numberGame && !vrienden;
     const isRange = numberGame && state.play_mode.value === "range";
     state.through.required = isRange;
     state.through.disabled = !isRange;
@@ -1329,7 +1465,7 @@ class MijnLotenCard extends HTMLElement {
     state.numbers.required = Boolean(bundle);
     this.$("lot-type-field").hidden = !staats;
     this.$("postcode-draw-field").hidden = !postcode;
-    this.$("number-field").hidden = Boolean(bundle) || eurojackpot || numberGame;
+    this.$("number-field").hidden = Boolean(bundle) || eurojackpot || numberGame || vrienden;
     this.$("numbers-field").hidden = !bundle;
     this.$("numbers-label").textContent = bundle ? `${bundle[1]} lotnummers, één per regel` : "Lotnummers";
     this.$("fraction-field").hidden = !staats || Boolean(bundle);
@@ -1474,7 +1610,29 @@ class MijnLotenCard extends HTMLElement {
       return;
     }
     const form = this.ticketForm.elements;
+    if (form.screenshot_review.required && !form.screenshot_review.checked) {
+      this.screenshotStatus("Controleer en bevestig eerst de ingelezen gegevens.");
+      return;
+    }
     const fields = { product: form.product.value, name: form.name.value };
+    if (fields.product === "vrienden") {
+      fields.vrienden_kind = form.vrienden_kind.value;
+      if (fields.vrienden_kind === "bingo") {
+        const values = form.vrienden_bingo.value.trim().split(/[\s,;·-]+/).filter(Boolean);
+        if (values.length !== 15 || values.some((value) => !/^\d{1,2}$/.test(value))) {
+          this.feedback("Vul 15 verschillende getallen in, gescheiden door spaties of komma’s.", true);
+          return;
+        }
+        fields.vrienden_bingo = values.map(Number);
+        fields.play_mode = form.vrienden_bingo_mode.value;
+        fields.draw_date = form.vrienden_bingo_date.value;
+      } else {
+        fields.numbers = form.vrienden_numbers.value.trim().split(/[\r\n,;]+/).map((value) => value.trim()).filter(Boolean);
+        fields.vrienden_extras = Object.keys(VRIENDEN_EXTRAS).filter((kind) => form[`vrienden_${kind}`].checked);
+      }
+      if (await this.send("add", fields)) this.closeEntry("VriendenLoterij-deelname toegevoegd.");
+      return;
+    }
     if (fields.product === "staats") {
       Object.assign(fields, { draw_date: form.draw_date.value, lot_type: form.lot_type.value, xl: form.xl.checked });
       if (BUNDLE[fields.lot_type]) {
@@ -1556,6 +1714,110 @@ class MijnLotenCard extends HTMLElement {
           (NUMBER_GAMES[fields.product] ? `${PRODUCT[fields.product]}-deelname` : "Staatslot"));
       this.closeEntry(fields.euro_kind === "poule" ? "Poulespel-nummers bijgewerkt." :
         `${label} toegevoegd. Nederlandse Loterijen controleert de uitslag.`);
+    }
+  }
+
+  setPersonalAccounts(accounts, selected = accounts[0]?.id || "") {
+    const field = this.$("vrienden-personal-form").elements.account;
+    field.replaceChildren(...accounts.map(({ id, suffix }, index) =>
+      new Option(`IBAN ${index + 1} · •••• ${suffix}`, id)), new Option("Nieuw IBAN", ""));
+    field.value = selected;
+    this.$("vrienden-iban-account-field").hidden = !accounts.length;
+    this.$("vrienden-iban-account-actions").hidden = !accounts.length;
+    this.updatePersonalForm();
+  }
+
+  updatePersonalForm(replacing = false) {
+    const form = this.$("vrienden-personal-form").elements;
+    const existing = Boolean(form.account.value);
+    const entering = !existing || replacing;
+    form.iban.value = "";
+    form.iban.required = entering;
+    form.iban.disabled = !entering;
+    this.$("vrienden-iban-field").hidden = !entering;
+    this.$("vrienden-iban-label").textContent = replacing ? "Vervangend Nederlands IBAN" : "Nederlands IBAN";
+    this.$("vrienden-iban-disable").hidden = !existing || replacing;
+    this.$("vrienden-iban-replace").disabled = !existing || replacing;
+    this.updatePersonalMode();
+    if (replacing) form.iban.focus();
+  }
+
+  updatePersonalMode() {
+    const form = this.$("vrienden-personal-form").elements;
+    const manual = form.personal_mode.value === "manual";
+    this.$("vrienden-personal-draw").hidden = !manual;
+    form.draw.required = manual;
+    form.draw.disabled = !manual;
+    this.$("vrienden-iban-submit").textContent = manual
+      ? "Controleer persoonlijke uitslag" : "Doorlopende controle inschakelen";
+  }
+
+  async openPersonal() {
+    const dialog = this.$("vrienden-personal");
+    const form = this.$("vrienden-personal-form");
+    const status = this.$("vrienden-personal-status");
+    form.elements.personal_mode.value = "automatic";
+    this.$("vrienden-personal-logo").replaceChildren(brandLogo("vrienden", "brand-tile vrienden", true));
+    this.updatePersonalMode();
+    dialog.showModal();
+    this.setPersonalAccounts([]);
+    this.$("vrienden-iban-submit").disabled = true;
+    form.elements.draw.replaceChildren(new Option("Kies een trekking", ""));
+    status.textContent = "Officiële trekkingen ophalen…";
+    try {
+      const { draws, accounts } = await this._hass.callApi("GET", "mijn_loten/vrienden_personal");
+      if (!dialog.open) return;
+      this.setPersonalAccounts(accounts);
+      for (const [code, label] of Object.entries(draws)) form.elements.draw.add(new Option(label, code));
+      this.$("vrienden-iban-submit").disabled = false;
+      status.textContent = !Object.keys(draws).length ? "De officiële trekkingen konden niet worden opgehaald." :
+        (accounts.length ? "Automatische controle staat aan." : "");
+    } catch {
+      status.textContent = "Officiële trekkingen ophalen is niet gelukt.";
+    }
+  }
+
+  async submitPersonal(event) {
+    event.preventDefault();
+    const form = event.target.elements;
+    const status = this.$("vrienden-personal-status");
+    const submit = this.$("vrienden-iban-submit");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const manual = form.personal_mode.value === "manual";
+    const request = manual ? { action: "check", draw: form.draw.value } : { action: "enable" };
+    if (form.account.value) request.account = form.account.value;
+    if (form.iban.value) request.iban = form.iban.value;
+    form.iban.value = "";
+    status.textContent = "Persoonlijke uitslag controleren…";
+    try {
+      const { result, accounts, selected } = await this._hass.callApi("POST", "mijn_loten/vrienden_personal", request);
+      this.setPersonalAccounts(accounts, selected);
+      this.load();
+      status.textContent = !result ? "Automatische controle staat aan." : result.status === "won"
+        ? `${result.prize_count === 1 ? "1 prijs gevonden" : `${result.prize_count} prijzen gevonden`}. Bekijk de persoonlijke uitslag in het overzicht.`
+        : "Geen persoonlijke prijs gevonden bij deze trekking. Automatische controle staat aan.";
+    } catch (error) {
+      const message = error?.body?.message;
+      status.textContent = message === "Dit IBAN staat al opgeslagen." ? message : error?.status_code === 400
+        ? "Controleer je IBAN en gekozen trekking."
+        : "Persoonlijke controle niet gelukt. Probeer het later opnieuw.";
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  async disablePersonal() {
+    const account = this.$("vrienden-personal-form").elements.account.value;
+    if (!account || !window.confirm("Dit IBAN wissen en de controles voor deze rekening stoppen?")) return;
+    const status = this.$("vrienden-personal-status");
+    try {
+      const { accounts } = await this._hass.callApi("POST", "mijn_loten/vrienden_personal", { action: "disable", account });
+      this.setPersonalAccounts(accounts);
+      this.load();
+      status.textContent = "Dit IBAN is gewist. De opgeslagen uitslagen blijven bewaard.";
+    } catch {
+      status.textContent = "Het IBAN kon niet worden gewist. Probeer het later opnieuw.";
     }
   }
 
@@ -1673,7 +1935,7 @@ class MijnLotenCard extends HTMLElement {
     const products = resultFilter ? [resultFilter[1]] :
       this.supportedProducts.filter((product) => this.visibleProducts.includes(product));
     for (const product of Object.keys(PRODUCT)) this.$(`hero-${product}`).hidden = !products.includes(product);
-    const classicHero = products.every((product) => !NUMBER_GAMES[product]);
+    const classicHero = products.every((product) => !NUMBER_GAMES[product] && product !== "vrienden");
     this.$("hero-art").classList.toggle("eurojackpot-enabled", classicHero && products.length === 3);
     this.$("hero-art").classList.toggle("single-provider", products.length === 1);
     this.$("hero-art").classList.toggle("many-providers", !classicHero && products.length > 1);
@@ -1729,7 +1991,7 @@ class MijnLotenCard extends HTMLElement {
         postcodes.get(number).push(entry);
       }
     }
-    const count = postcodes.size || entries.length;
+    const count = postcodes.size || entries.filter(({ ticket }) => ticket.vrienden_kind !== "personal").length;
     const label = product !== "postcode" ? (count === 1 ? "invoer" : "invoeren") :
       (count === 1 ? "postcode" : "postcodes");
     const empty = { staats: "Nog geen Staatsloten", postcode: "Nog geen postcodes", eurojackpot: "Nog geen Eurojackpot-loten" }[product];
@@ -1747,6 +2009,9 @@ class MijnLotenCard extends HTMLElement {
       prizes.append(element("strong", "Hoofdprijs € 1.000.000"), element("span", "· weekprijs € 50.000", "notice"));
       body.append(prizes);
     }
+    if (product === "vrienden") {
+      body.append(element("p", "€ 1.000 per uur · € 10.000 per dag · € 100.000 per week"));
+    }
     if (product === "luckyday") {
       body.append(element("p", "Dagelijkse uitslag vanaf 19.00 uur"));
     }
@@ -1761,7 +2026,42 @@ class MijnLotenCard extends HTMLElement {
     header.append(brandLogo(product, `brand-tile ${product}`, true), body, add);
     const results = element("div");
     group.append(header, results);
-    if (postcodes.size) {
+    if (product === "vrienden") {
+      const previous = new Map();
+      for (const { ticket, result } of entries) {
+        const personal = ticket.vrienden_kind === "personal";
+        const recent = recentResult(result?.period?.slice(0, 10), this.today);
+        const activeBingo = ticket.vrienden_kind === "bingo" &&
+          (result?.status === "waiting" || ticket.play_mode === "subscription");
+        const current = filtered || recent || result?.status === "waiting" || personal ? result : null;
+        if (filtered || current || activeBingo || ticket.vrienden_kind === "lot") {
+          results.append(this.renderTicket(ticket, current, filtered || open.has(ticket.id)));
+        }
+        if (filtered) continue;
+        for (const [period, historical] of Object.entries(ticket.history || {})) {
+          if (current?.period === period) continue;
+          if (!previous.has(period)) previous.set(period, []);
+          previous.get(period).push({ ticket, result: historical });
+        }
+      }
+      if (!filtered) {
+        if (previous.size) {
+          results.append(this.renderDrawArchive(product, previous, open));
+        } else if (entries.some(({ ticket }) => ticket.vrienden_kind === "lot")) {
+          results.append(element("p", "Geen oudere lotnummermatch in de beschikbare openbare lijsten.", "notice postcode-empty"));
+        }
+        const checker = element("div", "", "actions postcode-empty");
+        const configure = element("button", this.lastSnapshot?.vrienden_personal_enabled
+          ? "IBAN-controle beheren" : "IBAN-controle instellen");
+        configure.type = "button";
+        configure.addEventListener("click", () => this.openPersonal());
+        checker.append(configure, externalLink(VRIENDEN_RESULTS, "Officiële IBAN-checker"));
+        results.append(checker);
+        if (this.lastSnapshot?.vrienden_personal_error) {
+          results.append(element("p", this.lastSnapshot.vrienden_personal_error, "error postcode-empty"));
+        }
+      }
+    } else if (postcodes.size) {
       for (const postcode of postcodes.values()) results.append(this.renderPostcode(postcode, open));
     } else if (!filtered && product !== "postcode") {
       const { current, previous } = ticketDraws(entries, this.today);
@@ -1781,13 +2081,16 @@ class MijnLotenCard extends HTMLElement {
     const archive = element("details", "", "postcode-history");
     archive.dataset.id = `${product}-history`;
     archive.open = open.has(archive.dataset.id);
-    archive.append(element("summary", `Eerdere ${PRODUCT[product]}-uitslagen`));
+    const heading = product === "vrienden" ? `Eerdere VriendenLoterij-uitslagen (${draws.size})` :
+      `Eerdere ${PRODUCT[product]}-uitslagen`;
+    archive.append(element("summary", heading));
     for (const [day, entries] of [...draws].sort(([left], [right]) => right.localeCompare(left))) {
       const draw = element("details", "", "euro-draw");
       draw.dataset.id = `${product}-draw-${day}`;
       draw.open = open.has(draw.dataset.id);
       const summary = element("summary");
-      const label = element("span", POSTCODE_DATE_LABEL.format(new Date(day)), "label");
+      const dateLabel = product === "vrienden" ? entries[0].result.label : POSTCODE_DATE_LABEL.format(new Date(day));
+      const label = element("span", dateLabel, "label");
       label.append(element("span", entries.length === 1 ? "1 lot" : `${entries.length} loten`, "subtitle"));
       summary.append(label);
       if (this.showPrizes) {
@@ -1796,6 +2099,12 @@ class MijnLotenCard extends HTMLElement {
           const won = entries.some(({ result }) => result.status === "won");
           total = { won, text: staatsCelebrationTotal(entries) ||
             (won ? "Prijs gewonnen" : "Uitslag bekijken") };
+        } else if (product === "vrienden") {
+          const winners = entries.filter(({ result }) => result.status === "won").map(({ result }) => result);
+          total = {
+            won: Boolean(winners.length),
+            text: vriendenPrizeTotal(winners) || (winners.length ? "Prijs gewonnen" : "Uitslag bekijken"),
+          };
         } else {
           total = NUMBER_GAMES[product] ? numberGameTotal(entries, product) : eurojackpotDrawTotal(entries);
         }
@@ -1889,12 +2198,23 @@ class MijnLotenCard extends HTMLElement {
     container.dataset.id = !withinPostcode && drawDate ? `${ticket.id}-${drawDate}` : ticket.id;
     container.open = expanded;
     const summary = element("summary");
+    const vrienden = ticket.product === "vrienden";
+    const bingo = vrienden && ticket.vrienden_kind === "bingo";
+    const recurringBingo = bingo && ticket.play_mode === "subscription";
+    const personal = vrienden && ticket.vrienden_kind === "personal";
     const label = element("div", withinPostcode ? POSTCODE_DRAW[ticket.draw_kind || "monthly"] : ticket.name || (
       ticket.product === "eurojackpot" ? (ticket.euro_kind === "poule" ? "Eurojackpot Poulespel" : "Eurojackpot-lot") :
-        (game ? `${game.name}-deelname` : (BUNDLE[ticket.lot_type]?.[0] || ticket.number))
+        (bingo ? "Eredivisie Bingo" : (game ? `${game.name}-deelname` : (BUNDLE[ticket.lot_type]?.[0] || ticket.number)))
     ), "label");
     const bundle = BUNDLE[ticket.lot_type];
-    if (ticket.product === "eurojackpot") {
+    if (vrienden) {
+      const bingoDay = bingo ? drawDate || result?.period || (recurringBingo
+        ? nextNumberGameDate({ ...ticket, weekdays: [0] }, this.today) : ticket.draw_date) : "";
+      const subtitle = bingo
+        ? POSTCODE_DATE_LABEL.format(new Date(bingoDay)) + (recurringBingo ? " · Doorlopend" : "")
+        : (result?.period ? result.label : "Openbare geldprijzen");
+      label.append(element("span", subtitle, "subtitle"));
+    } else if (ticket.product === "eurojackpot") {
       const day = drawDate || result?.period || ticket.draw_date;
       const date = POSTCODE_DATE_LABEL.format(new Date(day));
       const recurring = ticket.play_mode === "subscription" ? " · Doorlopend" : "";
@@ -1923,7 +2243,7 @@ class MijnLotenCard extends HTMLElement {
     }
     const status = result?.status || "waiting";
     const prize = this.showPrizes ? overviewPrize(result) : "";
-    const text = prize || (status === "none" && ticket.product === "postcode" ? "Geen openbare prijs" : STATUS[status]);
+    const text = (result?.bingo_match ? "Bingo-match · kaart controleren" : "") || prize || (vrienden && !bingo && status === "waiting" ? "Openbare prijzen volgen" : "") || (status === "none" && ticket.product === "postcode" ? "Geen openbare prijs" : STATUS[status]);
     summary.append(label, element("span", text, `status ${status}`));
     container.append(summary);
     const body = element("div", "", "result");
@@ -1951,6 +2271,25 @@ class MijnLotenCard extends HTMLElement {
         const through = ticket.through ? POSTCODE_DATE_LABEL.format(new Date(ticket.through)) : "";
         const weekdays = ticket.weekdays.map((index) => WEEKDAY_LABELS[index]).join(", ");
         body.append(element("p", [through ? `${from} t/m ${through}` : `Vanaf ${from}`, weekdays].filter(Boolean).join(" · "), "notice"));
+      }
+    }
+    if (vrienden) {
+      if (bingo) {
+        body.append(element("p", ticket.vrienden_bingo.join(" · "), "label"));
+      } else if (!personal) {
+        if (ticket.name) body.append(element("p", ticket.number, "label"));
+        const rounds = ticket.vrienden_calendar || [];
+        for (const key of ticket.vrienden_extras || []) {
+          const selected = rounds.filter((round) => round.key === key);
+          if (!selected.length) body.append(element("p", `${VRIENDEN_EXTRAS[key]} · publicatiedatum volgt`, "notice"));
+          for (const round of selected) {
+            const published = round.publication <= this.today;
+            const date = POSTCODE_DATE_LABEL.format(new Date(round.publication));
+            const row = element("p", `${round.label} · ${date} `, "notice");
+            if (published) row.append(externalLink(round.url, "Bekijk officiële uitslag"));
+            body.append(row);
+          }
+        }
       }
     }
     if (result?.details.length) {
@@ -1992,7 +2331,7 @@ class MijnLotenCard extends HTMLElement {
         this.send("remove", { ticket_id: ticket.id }, "Verwijderd.");
       }
     });
-    footer.append(remove);
+    if (!personal) footer.append(remove);
     body.append(footer, copyNote);
     container.append(body);
     return container;
@@ -2091,6 +2430,7 @@ class MijnLotenPanel extends HTMLElement {
 
 // Official artwork used across the dashboard and the prize overlay.
 const LOTTERY_ART = {
+  vrienden: { color: "#003884", photo: "/mijn_loten_static/vriendenloterij.jpg" },
   staats: {
     color: "#fc7443",
     photo: "https://staatsloterij.nederlandseloterij.nl/_nuxt-assets/images/jackpot-vis-small.webp",
@@ -2153,6 +2493,7 @@ const CELEBRATION_STYLES = `
     box-shadow: 0 10px 24px #0003; transform: rotate(-5deg);
   }
   .logo.staats { background: #fff; color: #893721; }
+  .logo.vrienden { background: #fff; color: #003884; }
   .logo.lotto { background: #ffe658; color: #141414; }
   .logo.luckyday, .logo.miljoenenspel { background: #fff; color: #12527a; }
   .logo.eurojackpot { background: #1138ac; color: white; }
@@ -2320,6 +2661,12 @@ function staatsCelebrationTotal(entries) {
   return `${prefix} ${EURO_CURRENCY.format(cents / 100)}`;
 }
 
+function vriendenPrizeTotal(results) {
+  const amounts = results.map((result) => result.amount);
+  return amounts.length && amounts.every(Number.isFinite)
+    ? `Totaal ${EURO_CURRENCY.format(amounts.reduce((sum, amount) => sum + amount, 0) / 100)}` : "";
+}
+
 async function celebrationPrize(event, hass) {
   const preference = await hass.callWS({ type: "frontend/get_user_data", key: PRIZE_PREFERENCE });
   if (preference?.value !== true) return "";
@@ -2333,6 +2680,11 @@ async function celebrationPrize(event, hass) {
     )).map((ticket) => ({
       ticket, result: ticket.history?.[period] || (ticket.result?.period === period ? ticket.result : null),
     }));
+    if (product === "vrienden") {
+      const results = snapshot.tickets.filter((ticket) => ticket.product === product)
+        .map((ticket) => ticket.history?.[period]).filter((result) => result?.status === "won");
+      return vriendenPrizeTotal(results) || event.detail || "";
+    }
     if (NUMBER_GAMES[product]) {
       const total = numberGameTotal(entries, product);
       return total.won ? total.text : (event.detail || "");

@@ -59,6 +59,7 @@ function extractPouleCodes(text) {
 const LOT_NUMBER = {
   staats: /(?:^|[^A-Z0-9])([A-Z][ \t]?[A-Z])[ \t–-]*(\d{5})(?![A-Z0-9])/gi,
   miljoenenspel: /(?:^|[^A-Z0-9])(\d{5})[ \t–-]*([A-Z])(?![A-Z0-9])/gi,
+  vrienden: /(?<![A-Z0-9])([0-9]{5})[ \t–—-]*([A-Z][ \t]?[A-Z])(?![A-Z0-9])/gi,
 };
 
 function extractLotNumbers(text, game) {
@@ -68,10 +69,47 @@ function extractLotNumbers(text, game) {
     const line = raw.trim();
     if (/^(?:barcode|streepjescode|controlecode|trekkingsdatum|datum)\b/i.test(line)) continue;
     for (const [, left, right] of line.matchAll(pattern)) {
-      codes.add(`${left.replace(/\s/g, "").toUpperCase()} ${right.toUpperCase()}`);
+      const separator = game === "vrienden" ? "-" : " ";
+      codes.add(`${left.replace(/\s/g, "").toUpperCase()}${separator}${right.replace(/\s/g, "").toUpperCase()}`);
     }
   }
   return [...codes];
+}
+
+function extractBingoCard(text) {
+  const candidates = new Map();
+  let grid = [];
+  const save = () => {
+    const numbers = grid.flat();
+    if (valid(numbers, 15, 45) && grid.every((row) => row.length === grid[0].length)) {
+      const key = [...numbers].sort((a, b) => a - b).join(",");
+      candidates.set(key, numbers);
+    }
+    grid = [];
+  };
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const corrected = line.replace(/[0-9Oo]+/g, (token) => {
+      if (token.length > 3 || !/[Oo]/.test(token) || !/[0-9]/.test(token)) return token;
+      return token.replace(/[Oo]/g, "0").replace(/^0(?=[0-9]{2}$)/, "");
+    });
+    const values = balls(corrected);
+    if (![1, 3, 5, 15].includes(values.length)) {
+      save();
+      continue;
+    }
+    if (grid.length && grid[0].length !== values.length) save();
+    if (values.length === 15) {
+      save();
+      grid = [values];
+      save();
+    } else {
+      grid.push(values);
+    }
+  }
+  save();
+  return candidates.size === 1 ? [{ numbers: candidates.values().next().value }] : [];
 }
 
 function extractLuckyRows(text, suggest = false) {
@@ -190,7 +228,8 @@ export function extractScreenshot(text, game) {
 export function extractRows(text, game) {
   if (game === "poule") return extractPouleCodes(text);
   if (game === "staats" || game === "staats-bundle") return extractLotNumbers(text, "staats");
-  if (game === "miljoenenspel") return extractLotNumbers(text, game);
+  if (game === "miljoenenspel" || game === "vrienden") return extractLotNumbers(text, game);
+  if (game === "vrienden-bingo") return extractBingoCard(text);
   if (game === "luckyday") return extractLuckyRows(text);
   if (game !== "lotto" && game !== "eurojackpot") return [];
   const rows = [];
