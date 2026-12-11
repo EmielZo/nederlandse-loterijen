@@ -5,7 +5,7 @@ Home Assistant controleert openstaande loten ongeveer **elke 10 minuten**. Voor 
 | Loterij | Vanaf wanneer controleert Home Assistant? |
 |---|---|
 | Staatsloterij, inclusief XL en speciale trekkingen | Vanaf de trekkingsdag. De kaart toont de uitslag zodra de Staatsloterij die publiceert en Home Assistant die heeft opgehaald. |
-| Eurojackpot, inclusief Poulespel | Op dinsdag en vrijdag vanaf 22.00 uur. |
+| Eurojackpot, inclusief Poulespel | Op dinsdag en vrijdag vanaf 22.00 uur. Bij doorlopende speelrijen controleert Home Assistant elke gekozen speeldag automatisch. |
 | Lotto, inclusief Lotto XL, Lotto 4/5 en Super Zaterdag | Op zaterdag vanaf 21.00 uur. |
 | Lucky Day, inclusief Bonusspel | Dagelijks vanaf 19.00 uur. |
 | Miljoenenspel | Op zaterdag vanaf 21.30 uur. |
