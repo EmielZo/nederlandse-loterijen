@@ -306,7 +306,7 @@ const ADD_TITLE = { staats: "Staatslot toevoegen", postcode: "Postcode toevoegen
 const RESULT_KEY = /^(staats|postcode|eurojackpot|lotto|luckyday|miljoenenspel)-(\d{4}-\d{2}-\d{2}|P_(?:MT|ET|BG)_P\d{6})$/;
 const PANEL_PATH = "/nederlandse-loterijen";
 const LEGACY_PANEL_PATH = "/mijn-loten";
-const SCREENSHOT_MODULE = "/mijn_loten_static/screenshot-ocr.mjs?v=0.13.3";
+const SCREENSHOT_MODULE = "/mijn_loten_static/screenshot-ocr.mjs?v=0.13.4";
 const SCREENSHOT_NUMBER_TYPES = {
   poule: ["Poulespel-nummer", "Poulespel-nummers"],
   staats: ["lotnummer", "lotnummers"],
@@ -413,6 +413,7 @@ function fillEurojackpotDates(select, now = new Date()) {
 }
 
 const WEEKDAY_LABELS = ["Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo"];
+const EURO_WEEKDAYS = { both: [1, 4], tuesday: [1], friday: [4] };
 
 function isSuperSaturday(date) {
   const next = new Date(date);
@@ -488,8 +489,8 @@ function postcodePublication(period) {
 
 function nextNumberGameDate(ticket, today) {
   const first = [ticket.draw_date, today].sort().at(-1);
-  const weekdays = ticket.product === "luckyday" ?
-    (ticket.weekdays?.length ? ticket.weekdays : [0, 1, 2, 3, 4, 5, 6]) : [5];
+  const weekdays = ticket.weekdays?.length ? ticket.weekdays :
+    (ticket.product === "luckyday" ? [0, 1, 2, 3, 4, 5, 6] : [5]);
   const secondOnly = ticket.product === "lotto" && ticket.game_lines?.length &&
     ticket.game_lines.every((line) => line.lotto_draw === "second");
   for (let offset = 0; offset < 42; offset += 1) {
@@ -518,7 +519,10 @@ function ticketDraws(entries, today) {
       }
     }
     if (shown) continue;
-    if (!result || result.status === "waiting") {
+    if (ticket.product === "eurojackpot" && ticket.play_mode === "subscription") {
+      const day = nextNumberGameDate(ticket, today);
+      if (day) current.push({ ticket, result: null, day });
+    } else if (!result || result.status === "waiting") {
       current.push({ ticket, result, day: result?.period || ticket.draw_date });
     } else if (NUMBER_GAMES[ticket.product]) {
       const day = nextNumberGameDate(ticket, today);
@@ -641,6 +645,15 @@ class MijnLotenCard extends HTMLElement {
                   <option value="lines">Gewone speelrijen</option>
                   <option value="poule">Poulespel</option>
                 </select></label>
+                <label id="euro-mode-field" hidden>Trekkingen<select name="euro_play_mode">
+                  <option value="single">Losse trekkingen</option>
+                  <option value="subscription">Doorlopend meespelen</option>
+                </select></label>
+                <label id="euro-weekdays-field" hidden>Vaste speeldagen<select name="euro_weekdays">
+                  <option value="both">Dinsdag en vrijdag</option>
+                  <option value="tuesday">Alleen dinsdag</option>
+                  <option value="friday">Alleen vrijdag</option>
+                </select></label>
                 <label id="lot-type-field">Lotsoort<select name="lot_type">
                   <option value="single">Los Staatslot</option>
                   <option value="straatje">Straatje (10 deelloten)</option>
@@ -651,7 +664,7 @@ class MijnLotenCard extends HTMLElement {
                 <label id="number-field"><span id="number-label">Lotnummer</span>
                   <input name="number" placeholder="AB 12345" maxlength="20" required spellcheck="false">
                 </label>
-                <label id="draw-field">Trekkingsdatum<select name="draw_date" required>
+                <label id="draw-field"><span id="draw-label">Trekkingsdatum</span><select name="draw_date" required>
                   <option value="">Kies een trekking</option>
                 </select></label>
                 <label id="game-mode-field" hidden>Deelname<select name="play_mode">
@@ -795,6 +808,8 @@ class MijnLotenCard extends HTMLElement {
     }
     this.ticketForm.elements.lot_type.addEventListener("change", () => this.updateForm());
     this.ticketForm.elements.euro_kind.addEventListener("change", () => this.updateForm());
+    this.ticketForm.elements.euro_play_mode.addEventListener("change", () => this.updateForm());
+    this.ticketForm.elements.euro_weekdays.addEventListener("change", () => this.updateForm());
     this.ticketForm.elements.play_mode.addEventListener("change", () => this.updateForm());
     this.ticketForm.elements.draw_date.addEventListener("change", () => this.updateForm());
     this.$("screenshot-choose").addEventListener("click", () => this.$("screenshot-file").click());
@@ -1262,6 +1277,7 @@ class MijnLotenCard extends HTMLElement {
     const postcode = state.product.value === "postcode";
     const poule = eurojackpot && state.euro_kind.value === "poule";
     const euroPlays = eurojackpot && !poule;
+    const euroRecurring = euroPlays && state.euro_play_mode.value === "subscription";
     const bundle = staats && BUNDLE[state.lot_type.value];
     const screenshotKind = {
       eurojackpot: poule ? "poule" : "eurojackpot", staats: bundle ? "staats-bundle" : "staats",
@@ -1318,8 +1334,24 @@ class MijnLotenCard extends HTMLElement {
     this.$("numbers-label").textContent = bundle ? `${bundle[1]} lotnummers, één per regel` : "Lotnummers";
     this.$("fraction-field").hidden = !staats || Boolean(bundle);
     this.$("draw-field").hidden = !state.draw_date.required;
+    this.$("draw-label").textContent = euroRecurring ? "Eerste trekking" : "Trekkingsdatum";
     this.$("xl-field").hidden = !staats;
     this.$("euro-kind-field").hidden = !eurojackpot;
+    this.$("euro-mode-field").hidden = !euroPlays;
+    this.$("euro-weekdays-field").hidden = !euroRecurring;
+    if (eurojackpot) {
+      const weekdays = EURO_WEEKDAYS[state.euro_weekdays.value];
+      for (const option of state.draw_date.options) {
+        option.disabled = Boolean(euroRecurring && option.value && !weekdays.includes((new Date(option.value).getUTCDay() + 6) % 7));
+      }
+      if (euroRecurring && (!state.draw_date.value || state.draw_date.selectedOptions[0]?.disabled)) {
+        const today = amsterdamDate();
+        state.draw_date.value = [...state.draw_date.options].find((option) => !option.disabled && option.value >= today)?.value || "";
+      }
+    }
+    this.$("add-euro-date").hidden = euroRecurring;
+    this.$("euro-dates").hidden = euroRecurring;
+    for (const select of this.$("euro-dates").querySelectorAll("select")) select.disabled = euroRecurring;
     this.$("euro-poule-field").hidden = !poule;
     state.euro_poule_codes.required = poule;
     state.euro_poule_codes.disabled = !poule;
@@ -1468,7 +1500,13 @@ class MijnLotenCard extends HTMLElement {
           return;
         }
       } else {
-        fields.euro_dates = [form.draw_date, ...this.$("euro-dates").querySelectorAll("select")].map((select) => select.value);
+        if (form.euro_play_mode.value === "subscription") {
+          fields.play_mode = "subscription";
+          fields.draw_date = form.draw_date.value;
+          fields.weekdays = EURO_WEEKDAYS[form.euro_weekdays.value];
+        } else {
+          fields.euro_dates = [form.draw_date, ...this.$("euro-dates").querySelectorAll("select")].map((select) => select.value);
+        }
         const values = (row, group) => [...row.querySelectorAll(`input[name^="${group}_"]`)].map((input) => input.valueAsNumber);
         fields.euro_lines = [...this.$("euro-lines").children].map((row) => ({
           euro_numbers: values(row, "euro_number"), euro_bonus: values(row, "euro_bonus"),
@@ -1857,7 +1895,10 @@ class MijnLotenCard extends HTMLElement {
     ), "label");
     const bundle = BUNDLE[ticket.lot_type];
     if (ticket.product === "eurojackpot") {
-      label.append(element("span", POSTCODE_DATE_LABEL.format(new Date(ticket.draw_date)), "subtitle"));
+      const day = drawDate || result?.period || ticket.draw_date;
+      const date = POSTCODE_DATE_LABEL.format(new Date(day));
+      const recurring = ticket.play_mode === "subscription" ? " · Doorlopend" : "";
+      label.append(element("span", date + recurring, "subtitle"));
     } else if (game) {
       const participation = ticket.play_mode === "subscription" ? "Abonnement" :
         (ticket.play_mode === "range" ? "Meerdere trekkingen" : "");
