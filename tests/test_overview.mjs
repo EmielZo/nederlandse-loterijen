@@ -7,10 +7,10 @@ const card = readFileSync(new URL("../custom_components/mijn_loten/frontend/mijn
 const location = {};
 const {
   recentResult, postcodePublication, ticketDraws, MijnLotenPanel, exampleNotification,
-  fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws,
+  fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws, RESULT_KEY, celebrationPrize,
 } = vm.runInNewContext(
   card + `\n({ recentResult, postcodePublication, ticketDraws, MijnLotenPanel, exampleNotification,
-    fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws });`, {
+    fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws, RESULT_KEY, celebrationPrize });`, {
     HTMLElement: class {},
     window: { mijnLotenDashboardListener: true },
     customElements: { get: () => true },
@@ -57,14 +57,32 @@ test("a recurring Eurojackpot ticket moves to the next selected draw and keeps i
     product: "eurojackpot", draw_date: first.period, play_mode: "subscription", weekdays: [1, 4],
     history: { [first.period]: first },
   };
-  const before = ticketDraws([{ ticket, result: first }], "2026-12-11");
+  const before = ticketDraws([{ ticket, result: first }], "2026-12-10");
   assert.equal(before.current[0].result, first);
+  const friday = ticketDraws([{ ticket, result: first }], "2026-12-11");
+  assert.equal(friday.current[0].day, "2026-12-11");
+  assert.equal(friday.current[0].result, null);
+  assert.equal(friday.previous.get(first.period)[0].result, first);
   const after = ticketDraws([{ ticket, result: first }], "2026-12-12");
   assert.equal(after.current[0].day, "2026-12-15");
   assert.equal(after.current[0].result, null);
   assert.equal(after.previous.get(first.period)[0].result, first);
   const fridayOnly = { ...ticket, weekdays: [4] };
   assert.equal(ticketDraws([{ ticket: fridayOnly, result: first }], "2026-12-12").current[0].day, "2026-12-18");
+});
+
+test("Eurojackpot moves delayed and completed tickets to history on the next official draw day", () => {
+  const tuesday = "2026-12-08";
+  const friday = "2026-12-11";
+  const p = { product: "eurojackpot", euro_kind: "poule", draw_date: tuesday };
+  const stillWaiting = { period: tuesday, status: "waiting" };
+  const won = { period: friday, status: "won" };
+  const entries = [{ ticket: p, result: stillWaiting }, { ticket: { ...p, draw_date: friday }, result: won }];
+  const current = ticketDraws(entries, friday);
+  assert.deepEqual([...current.current].map((row) => row.day), [friday]);
+  assert.equal(current.previous.get(tuesday)[0].result, stillWaiting);
+  assert.equal(ticketDraws(entries, "2026-12-14").current[0].result, won);
+  assert.equal(ticketDraws(entries, "2026-12-15").previous.get(friday)[0].result, won);
 });
 
 test("the overview keeps published results until the end of the third following day", () => {
@@ -106,4 +124,25 @@ test("multiple recent daily results are visible without duplicating the latest r
   const { current, previous } = ticketDraws([{ ticket, result: latest }], "2026-12-11");
   assert.equal(current.length, 2);
   assert.equal(previous.size, 0);
+});
+
+
+test("VriendenLoterij links select the right hourly draw and the popup follows the prize preference", async () => {
+  const period = "2026-12-11-uurprijs-1100";
+  const id = `vrienden-${period}`;
+  assert.equal(RESULT_KEY.exec(id)[2], period);
+  assert.equal(RESULT_KEY.exec("vrienden-2026-12-07")[1], "vrienden");
+  assert.equal(RESULT_KEY.exec("vrienden-V_MT_V202611")[2], "V_MT_V202611");
+  assert.equal(RESULT_KEY.test("vrienden-2026-12-11-uurprijs-11"), false);
+  assert.equal(exampleNotification("vrienden").data.url, "/nederlandse-loterijen?mijn_loten_test=vrienden");
+  let show = true;
+  const hass = {
+    callWS({ type }) {
+      if (type === "frontend/get_user_data") return { value: show };
+      return { tickets: [{ product: "vrienden", history: { [period]: { status: "won", amount: 100000 } } }] };
+    },
+  };
+  assert.match(await celebrationPrize({ product: "vrienden", id }, hass), /1[.]000,00/);
+  show = false;
+  assert.equal(await celebrationPrize({ product: "vrienden", id }, hass), "");
 });
