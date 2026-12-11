@@ -46,6 +46,7 @@ _NUMBER_SOURCES = {
 }
 _NUMBER_BATCH = 8
 _NUMBER_RETRY = timedelta(hours=2)
+_EURO_WEEKDAYS = {1, 4}
 _LOGGER = logging.getLogger(__name__)
 _SOURCE_ERRORS = (ClientError, TimeoutError, ValueError)
 _POULE_TOKEN = re.compile(r'window\.RequestVerificationToken\s*=\s*"([A-Za-z0-9_-]+)"')
@@ -255,20 +256,42 @@ class LotteryTracker:
             if not valid_eurojackpot_numbers(main, 5, 50) or not valid_eurojackpot_numbers(bonus, 2, 12):
                 raise ValueError("Kies per speelrij vijf verschillende getallen van 1–50 en twee verschillende bonusgetallen van 1–12.")
             lines.append({"euro_numbers": sorted(main), "euro_bonus": sorted(bonus)})
+        recurring = data.get("play_mode") == "subscription"
+        weekdays = sorted(set(data.get("weekdays", []))) if recurring else []
+        if recurring and (not weekdays or not _EURO_WEEKDAYS.issuperset(weekdays)):
+            raise ValueError("Kies dinsdag, vrijdag of beide voor je doorlopende Eurojackpot-deelname.")
+        values = [data.get("draw_date", "")] if recurring else data.get("euro_dates", [data.get("draw_date", "")])
         try:
-            dates = [date.fromisoformat(day) for day in data.get("euro_dates", [data.get("draw_date", "")])]
+            dates = [date.fromisoformat(day) for day in values]
         except ValueError as err:
             raise ValueError("Kies een Eurojackpot-trekking.") from err
         entries = []
         for draw in sorted(set(dates)):
-            if draw.weekday() not in (1, 4) or not today - timedelta(days=28) <= draw <= date(today.year + 1, 12, 31):
+            if draw.weekday() not in _EURO_WEEKDAYS or not today - timedelta(days=28) <= draw <= date(today.year + 1, 12, 31):
                 raise ValueError("Kies dinsdag- of vrijdagtrekkingen uit de lijst.")
+            if recurring and draw.weekday() not in weekdays:
+                raise ValueError("Kies een eerste trekking op een van je vaste speeldagen.")
             iso = draw.isoformat()
-            entries.append({
+            entry = {
                 "euro_kind": "lines", "number": "", "draw_date": iso, "euro_lines": lines,
                 "result": {**waiting(iso), "url": f"{EUROJACKPOT_URL}?date={iso}"},
-            })
+            }
+            if recurring:
+                entry.update(play_mode="subscription", weekdays=weekdays, through=None)
+            entries.append(entry)
         return entries
+
+    @staticmethod
+    def _overlapping_euro_draws(first, second):
+        first_days = first.get("weekdays", [])
+        second_days = second.get("weekdays", [])
+        if first_days and second_days:
+            return bool(set(first_days).intersection(second_days))
+        if not (first_days or second_days):
+            return first["draw_date"] == second["draw_date"]
+        subscription, single = (first, second) if first_days else (second, first)
+        single_date = single["draw_date"]
+        return single_date >= subscription["draw_date"] and date.fromisoformat(single_date).weekday() in subscription["weekdays"]
 
     async def _add_eurojackpot(self, data, today):
         if data.get("euro_kind") == "poule":
@@ -287,7 +310,7 @@ class LotteryTracker:
                     if ticket["product"] == "eurojackpot" and ticket.get("euro_kind", "lines") == "lines"
                 ]
                 if any(
-                    existing["draw_date"] == entry["draw_date"] and self._euro_lines(existing) == entry["euro_lines"]
+                    self._euro_lines(existing) == entry["euro_lines"] and self._overlapping_euro_draws(existing, entry)
                     for entry in entries for existing in euro_tickets
                 ):
                     raise ValueError("Dit Eurojackpot-lot staat al in Nederlandse Loterijen.")
@@ -426,28 +449,46 @@ class LotteryTracker:
 
     async def _eurojackpot(self, tickets, now, force):
         latest = (now.date() if now.hour >= 22 else now.date() - timedelta(days=1)).isoformat()
-        draws = {}
+        pending = {}
+        subscriptions = {}
         changes = []
         failed = None
         for ticket in tickets:
+            if ticket.get("play_mode") == "subscription":
+                for day in draw_days(ticket, now):
+                    previous = ticket.get("history", {}).get(day)
+                    if previous and (not force or previous["status"] != "review"):
+                        continue
+                    retry_at = self.number_retry.get(("eurojackpot", day))
+                    if force or retry_at is None or retry_at <= now:
+                        subscriptions.setdefault(day, []).append(ticket)
+                continue
             day = ticket["draw_date"]
             if day > latest or (not force and ticket["result"]["status"] != "waiting"):
                 continue
+            if ticket.get("euro_kind") != "poule":
+                pending.setdefault(day, []).append(ticket)
+                continue
             try:
-                if ticket.get("euro_kind") == "poule":
-                    result = await self._poule_result(ticket["number"])
-                    if result["period"] == day:
-                        changes.append((ticket, result))
-                    continue
-                if day not in draws:
-                    draws[day] = None
-                    page = await self._get_page(f"{EUROJACKPOT_URL}?date={day}", missing_ok=True)
-                    draws[day] = parse_eurojackpot(page, day) if page else None
+                result = await self._poule_result(ticket["number"])
+                if result["period"] == day:
+                    changes.append((ticket, result))
             except _SOURCE_ERRORS as err:
                 failed = err
-                continue
-            if draws[day] is not None:
-                changes.append((ticket, match_eurojackpot_lines(draws[day], self._euro_lines(ticket))))
+        for day in sorted(subscriptions, reverse=True)[:_NUMBER_BATCH]:
+            pending.setdefault(day, []).extend(subscriptions[day])
+        for day, entries in pending.items():
+            draw = None
+            try:
+                page = await self._get_page(f"{EUROJACKPOT_URL}?date={day}", missing_ok=True)
+                draw = parse_eurojackpot(page, day) if page else None
+            except _SOURCE_ERRORS as err:
+                failed = err
+            if draw is not None:
+                self.number_retry.pop(("eurojackpot", day), None)
+                changes.extend((ticket, match_eurojackpot_lines(draw, self._euro_lines(ticket))) for ticket in entries)
+            elif day in subscriptions and day < now.date().isoformat():
+                self.number_retry["eurojackpot", day] = now + _NUMBER_RETRY
         if failed and not changes:
             raise failed
         return changes
@@ -617,7 +658,7 @@ class LotteryTracker:
             previous = ticket["result"]
             history = ticket.setdefault("history", {})
             period = result["period"]
-            if product in NUMBER_GAMES:
+            if product in NUMBER_GAMES or (product == "eurojackpot" and ticket.get("play_mode") == "subscription"):
                 historical = history.get(period)
                 today = (now or dt_util.now(NL)).date()
                 is_new = (
