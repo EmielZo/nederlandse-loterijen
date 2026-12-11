@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Nederlandse Loterijen",
+        "description": "Open Nederlandse Loterijen in the sidebar to add Dutch lottery tickets and postcodes. The panel is in Dutch."
+      }
+    },
+    "abort": {
+      "already_configured": "Nederlandse Loterijen is already configured."
+    }
+  }
+}
