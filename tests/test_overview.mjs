@@ -6,10 +6,10 @@ import vm from "node:vm";
 const card = readFileSync(new URL("../custom_components/mijn_loten/frontend/mijn-loten-card.js", import.meta.url), "utf8");
 const location = {};
 const {
-  recentResult, postcodePublication, ticketDraws, MijnLotenPanel, exampleNotification,
+  recentResult, postcodePublication, ticketDraws, MijnLotenPanel, MijnLotenCard, exampleNotification,
   fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws, RESULT_KEY, celebrationPrize,
 } = vm.runInNewContext(
-  card + `\n({ recentResult, postcodePublication, ticketDraws, MijnLotenPanel, exampleNotification,
+  card + `\n({ recentResult, postcodePublication, ticketDraws, MijnLotenPanel, MijnLotenCard, exampleNotification,
     fillDrawSelect, fillEurojackpotDates, fillNumberGameDates, upcomingPostcodeDraws, RESULT_KEY, celebrationPrize });`, {
     HTMLElement: class {},
     window: { mijnLotenDashboardListener: true },
@@ -49,6 +49,34 @@ test("legacy links keep their draw filter and new notifications use the renamed 
   MijnLotenPanel.prototype.connectedCallback();
   assert.equal(location.href, expected);
   assert.equal(exampleNotification("lotto", true).data.url, "/nederlandse-loterijen?mijn_loten_test=lotto&testgeluid=1");
+});
+
+test("the results page shows readable errors and clears loading feedback after reconnecting", async () => {
+  const view = Object.create(MijnLotenCard.prototype);
+  const nodes = { add: { open: true }, visibility: {}, feedback: {}, "entry-feedback": {}, "load-feedback": {} };
+  view.$ = (id) => nodes[id];
+  view.render = () => {};
+  view.shadowRoot = { querySelectorAll: () => [] };
+  view._hass = {
+    connection: {},
+    async callWS({ type }) {
+      if (type !== "frontend/get_user_data") throw { code: 3 };
+    },
+  };
+  await view.load();
+  assert.equal(nodes["load-feedback"].textContent, "De loten en uitslagen konden niet worden geladen. Probeer het opnieuw.");
+  assert.equal(nodes["entry-feedback"].textContent, undefined);
+  view.feedback({ message: { message: "Vul een geldig lotnummer in." } }, true);
+  assert.equal(nodes["entry-feedback"].textContent, "Vul een geldig lotnummer in.");
+  nodes.add.open = false;
+  assert.equal(await view.send("refresh"), false);
+  assert.equal(nodes.feedback.textContent, "De uitslagen konden niet worden gecontroleerd. Probeer het opnieuw.");
+  view._hass.callWS = async () => ({});
+  await view.load();
+  assert.equal(nodes["load-feedback"].textContent, "");
+  assert.equal(nodes["entry-feedback"].textContent, "Vul een geldig lotnummer in.");
+  assert.equal(await view.send("refresh"), true);
+  assert.equal(nodes.feedback.textContent, "");
 });
 
 test("a recurring Eurojackpot ticket moves to the next selected draw and keeps its older result", () => {

@@ -259,8 +259,8 @@ const STYLES = `
   .notice { margin: 5px 0; }
   .empty { padding: 14px 16px; }
   .error { color: var(--error-color, #b02c37); }
-  #feedback:empty, #errors:empty { display: none; }
-  #feedback, #errors, #filter { padding-inline: 5px; }
+  #feedback:empty, #load-feedback:empty, #errors:empty { display: none; }
+  #feedback, #load-feedback, #errors, #filter { padding-inline: 5px; }
   #filter .clear { padding-inline: 12px; }
   @container (max-width: 650px) {
     .hero { min-height: 205px; padding: 23px 20px; grid-template-columns: minmax(0, 1fr) minmax(130px, .45fr); }
@@ -604,6 +604,15 @@ function plainLinkClick(event) {
   return event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey;
 }
 
+function readableMessage(value, fallback = "") {
+  for (const candidate of [value, value?.message, value?.error?.message, value?.message?.message]) {
+    if (typeof candidate !== "string") continue;
+    const text = candidate.trim();
+    if (text && text !== "[object Object]") return text;
+  }
+  return fallback;
+}
+
 class MijnLotenCard extends HTMLElement {
   constructor() {
     super();
@@ -624,6 +633,7 @@ class MijnLotenCard extends HTMLElement {
         </header>
         <main>
           <div id="filter" hidden></div>
+          <div id="load-feedback" class="error" aria-live="polite"></div>
           <div id="feedback" aria-live="polite"></div>
           <div id="errors" class="notice"></div>
           <div id="tickets" class="brand-sections"><p class="empty">Loten laden…</p></div>
@@ -1536,8 +1546,8 @@ class MijnLotenCard extends HTMLElement {
 
   async load() {
     if (!this._hass || this.busy) return;
+    const connection = this._hass.connection;
     try {
-      const connection = this._hass.connection;
       const revision = this.prizePreferenceRevision;
       const [snapshot, preference] = await Promise.all([
         this._hass.callWS({ type: "mijn_loten/state" }),
@@ -1548,9 +1558,14 @@ class MijnLotenCard extends HTMLElement {
           this.showPrizes = preference.value === true;
         }
         this.render(snapshot);
+        this.$("load-feedback").textContent = "";
       }
     } catch (error) {
-      this.feedback(error, true);
+      if (!this.busy && connection === this._hass.connection) {
+        this.$("load-feedback").textContent = readableMessage(
+          error, "De loten en uitslagen konden niet worden geladen. Probeer het opnieuw.",
+        );
+      }
     }
   }
 
@@ -1567,7 +1582,7 @@ class MijnLotenCard extends HTMLElement {
       status.textContent = "Weergave opgeslagen.";
     } catch (error) {
       checkbox.checked = this.showPrizes;
-      status.textContent = error?.message || "De weergave kon niet worden opgeslagen.";
+      status.textContent = readableMessage(error, "De weergave kon niet worden opgeslagen.");
     } finally {
       this.savingPrizePreference = checkbox.disabled = false;
       status.hidden = false;
@@ -1578,7 +1593,7 @@ class MijnLotenCard extends HTMLElement {
     const inForm = this.$("add").open || this.$("visibility").open;
     const node = this.$(this.$("add").open ? "entry-feedback" :
       (this.$("visibility").open ? "visibility-feedback" : "feedback"));
-    node.textContent = message?.message || message || "";
+    node.textContent = readableMessage(message, error ? "De actie is mislukt. Probeer het opnieuw." : "");
     node.className = [inForm ? "entry-feedback" : "", error ? "error" : "notice"].filter(Boolean).join(" ");
   }
 
@@ -1591,10 +1606,13 @@ class MijnLotenCard extends HTMLElement {
       (command === "refresh" ? "Uitslagen controleren…" : ""));
     try {
       this.render(await this._hass.callWS({ type: `mijn_loten/${command}`, ...fields }), command === "settings");
+      this.$("load-feedback").textContent = "";
       this.feedback(message);
       return true;
     } catch (error) {
-      this.feedback(error, true);
+      this.feedback(readableMessage(error, command === "refresh"
+        ? "De uitslagen konden niet worden gecontroleerd. Probeer het opnieuw."
+        : "De actie is mislukt. Probeer het opnieuw."), true);
       return false;
     } finally {
       this.busy = false;
