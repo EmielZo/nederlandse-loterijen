@@ -35,7 +35,7 @@ Je kunt ook handmatig installeren. Kopieer de map `custom_components/mijn_loten`
 Het zijmenu werkt na het toevoegen van de integratie. Gebruik het plusje bij de loterij om het invoervenster voor die loterij te openen. Vernieuw Home Assistant zodat de dashboardmelding geladen kan worden. Voor een extra kaart op je eigen dashboard voeg je bij **Instellingen → Dashboards → ⋮ → Bronnen** deze bron toe als **JavaScript-module**.
 
 ```text
-/mijn_loten_static/mijn-loten-card.js?v=0.14.0
+/mijn_loten_static/mijn-loten-card.js?v=0.14.1
 ```
 
 Open daarna een dashboard in de bewerkmodus en kies de kaart **Nederlandse Loterijen**. Je kunt ook deze YAML gebruiken.
