@@ -18,7 +18,7 @@ from .vrienden_personal import STORE_KEY, VriendenPersonalView
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.14.0"
+CARD_MODULE = f"{CARD_URL}?v=0.14.1"
 
 
 async def async_setup(hass, config):
