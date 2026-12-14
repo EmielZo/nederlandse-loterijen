@@ -5,6 +5,7 @@ from pathlib import Path
 import voluptuous as vol
 from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
+from homeassistant.const import Platform
 from homeassistant.core import callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_time_interval
@@ -18,7 +19,8 @@ from .vrienden_personal import STORE_KEY, VriendenPersonalView
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.14.1"
+CARD_MODULE = f"{CARD_URL}?v=0.14.1-2"
+PLATFORMS = [Platform.SENSOR]
 
 
 async def async_setup(hass, config):
@@ -52,12 +54,15 @@ async def async_setup_entry(hass, entry):
     async def refresh(_now=None):
         await tracker.refresh()
 
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     entry.async_on_unload(async_track_time_interval(hass, refresh, INTERVAL))
     entry.async_create_background_task(hass, refresh(), "mijn_loten_startup")
     return True
 
 
 async def async_unload_entry(hass, entry):
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     frontend.async_remove_panel(hass, PANEL)
     frontend.async_remove_panel(hass, LEGACY_PANEL)
     frontend.remove_extra_js_url(hass, CARD_MODULE)
@@ -130,6 +135,7 @@ async def _add(hass, connection, msg):
             connection.send_error(msg["id"], "invalid_ticket", str(err))
             return
         connection.send_result(msg["id"], tracker.snapshot())
+        tracker.async_updated()
         tracker.entry.async_create_background_task(hass, tracker.refresh(), "mijn_loten_added")
 
 
@@ -152,6 +158,7 @@ async def _postcode_draws(hass, connection, msg):
             connection.send_error(msg["id"], "invalid_ticket", str(err))
             return
         connection.send_result(msg["id"], tracker.snapshot())
+        tracker.async_updated()
         tracker.entry.async_create_background_task(hass, tracker.refresh(), "mijn_loten_postcode_draws")
 
 
@@ -169,6 +176,7 @@ async def _remove(hass, connection, msg):
             connection.send_error(msg["id"], "invalid_ticket", str(err))
             return
         connection.send_result(msg["id"], tracker.snapshot())
+        tracker.async_updated()
 
 
 @websocket_api.websocket_command({
@@ -178,6 +186,7 @@ async def _remove(hass, connection, msg):
     vol.Required("mode"): vol.In(("off", "all", "wins")),
     vol.Optional("overlay"): bool,
     vol.Optional("sound"): bool,
+    vol.Optional("products"): vol.All([vol.In(tuple(SOURCES))], vol.Length(max=len(SOURCES))),
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -187,6 +196,7 @@ async def _settings(hass, connection, msg):
             await tracker.configure(
                 msg.get("targets", [msg["target"]] if msg.get("target") else []),
                 msg["mode"], overlay=msg.get("overlay"), sound=msg.get("sound"),
+                products=msg.get("products"),
             )
         except ValueError as err:
             connection.send_error(msg["id"], "invalid_target", str(err))

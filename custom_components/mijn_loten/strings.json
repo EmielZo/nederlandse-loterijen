@@ -9,5 +9,18 @@
     "abort": {
       "already_configured": "Nederlandse Loterijen is already configured."
     }
+  },
+  "entity": {
+    "sensor": {
+      "ticket": {
+        "state": {
+          "waiting": "Waiting for draw",
+          "won": "Prize",
+          "postcode_win": "Postcode prize",
+          "none": "No prize",
+          "review": "Check manually"
+        }
+      }
+    }
   }
 }
