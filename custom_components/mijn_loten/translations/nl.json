@@ -9,5 +9,18 @@
     "abort": {
       "already_configured": "Nederlandse Loterijen is al ingesteld."
     }
+  },
+  "entity": {
+    "sensor": {
+      "ticket": {
+        "state": {
+          "waiting": "Wacht op trekking",
+          "won": "Prijs",
+          "postcode_win": "Postcodeprijs",
+          "none": "Geen prijs",
+          "review": "Zelf controleren"
+        }
+      }
+    }
   }
 }
