@@ -87,9 +87,39 @@ Bij **Doorlopend dezelfde getallen** gebruikt Home Assistant je vaste selectie v
 
 Het beeldmerk komt uit de [persbeelden van de VriendenLoterij](https://www.vriendenloterij.nl/over/pers/beeld).
 
+## Sensoren en automations
+
+De integratie maakt sensoren aan onder het apparaat **Nederlandse Loterijen**.
+
+- **Jackpot Staatsloterij**, **Jackpot Eurojackpot** en **Jackpot Lotto** · het bedrag in euro's, met de trekkingsdatum als attribuut.
+- **Volgende trekking** · de eerstvolgende trekkingsdatum waarvoor een lot op de uitslag wacht.
+- **Eén sensor per lot** · de status `waiting`, `won`, `postcode_win`, `none` of `review`, met de trekking en de prijsomschrijving als attributen. De sensor verdwijnt als je het lot verwijdert.
+
+Bij elke nieuwe gecontroleerde trekking vuurt de integratie één event `mijn_loten_result` af. Daarmee stuur je een uitslag naar elke gewenste dienst.
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: mijn_loten_result
+    event_data:
+      notify: true
+actions:
+  - action: notify.send_message
+    target:
+      entity_id: notify.voorbeeld
+    data:
+      message: >-
+        {{ trigger.event.data.product_name }} · {{ trigger.event.data.draw }}:
+        {{ 'prijs: ' ~ trigger.event.data.details | join(', ') if trigger.event.data.won else 'geen prijs' }}
+```
+
+Het event bevat `product`, `product_name`, `draw`, `period`, `status`, `won`, `tickets`, `winning_tickets`, `details`, `url` en `notify`.
+
+Onder **Meldingen → Meldingen voor deze loterijen** kies je per loterij of je meldingen wilt. De keuze geldt voor pushmeldingen en de melding op het beginscherm. In het event staat dan `notify: false`, zodat je eigen automations dezelfde keuze kunnen volgen. De sensoren blijven voor alle loterijen bijwerken.
+
 ## Uitslagbronnen en privacy
 
-Nederlandse Loterijen leest de [officiële Staatsloterij-uitslag](https://staatsloterij.nederlandseloterij.nl/trekkingsuitslag) en de [officiële Postcode Loterij-uitslagen](https://www.postcodeloterij.nl/uitslagen). Bij de Postcode Loterij stuurt Home Assistant de opgegeven postcode naar de openbare uitslagzoeker van de aanbieder. Staatslotnummers, gewone Eurojackpot-getallen en lotgegevens van Lotto, Lucky Day en Miljoenenspel worden lokaal vergeleken. Voor het Eurojackpot Poulespel stuurt Home Assistant het opgegeven Poulespel-nummer naar de officiële Poulespel-zoeker. Lotgegevens en eerdere uitslagen staan in de lokale opslag voor de integratie en verschijnen niet als Home Assistant-entiteiten. De pushmelding bevat de naam van de loterij, de trekking en een samenvatting zonder lotnummer, postcode of IBAN. Als je persoonlijke controle inschakelt, stuurt Home Assistant je IBAN rechtstreeks naar de officiële [VriendenLoterij-uitslagchecker](https://www.vriendenloterij.nl/uitslagen/).
+Nederlandse Loterijen leest de [officiële Staatsloterij-uitslag](https://staatsloterij.nederlandseloterij.nl/trekkingsuitslag) en de [officiële Postcode Loterij-uitslagen](https://www.postcodeloterij.nl/uitslagen). Bij de Postcode Loterij stuurt Home Assistant de opgegeven postcode naar de openbare uitslagzoeker van de aanbieder. Staatslotnummers, gewone Eurojackpot-getallen en lotgegevens van Lotto, Lucky Day en Miljoenenspel worden lokaal vergeleken. Voor het Eurojackpot Poulespel stuurt Home Assistant het opgegeven Poulespel-nummer naar de officiële Poulespel-zoeker. Lotnummers, postcodes, speelrijen en eerdere uitslagen staan in de lokale opslag voor de integratie. De sensoren tonen alleen de naam die je zelf aan een lot geeft (of de laatste drie tekens van een Staatslot), de uitslagstatus en de prijsomschrijving. De pushmelding bevat de naam van de loterij, de trekking en een samenvatting zonder lotnummer, postcode of IBAN. Als je persoonlijke controle inschakelt, stuurt Home Assistant je IBAN rechtstreeks naar de officiële [VriendenLoterij-uitslagchecker](https://www.vriendenloterij.nl/uitslagen/).
 
 De uitslagpagina’s en uitslagzoeker kunnen wijzigen. Bij een bronfout blijft de vorige gecontroleerde uitslag zichtbaar. Bij een ontbrekende of onduidelijke prijzentabel geeft de kaart aan dat controle nodig is of dat de uitslag nog wordt afgewacht. Dit is een onafhankelijk hobbyproject. Gebruik de officiële uitslag om te controleren of en hoe je een prijs kunt innen.
 
