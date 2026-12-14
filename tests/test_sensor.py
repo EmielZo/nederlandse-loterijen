@@ -72,6 +72,7 @@ async def test_ticket_sensors_follow_results_and_fire_one_event(hass: HomeAssist
     data = events[0].data
     assert (data["product"], data["status"], data["won"]) == ("staats", "won", True)
     assert (data["tickets"], data["winning_tickets"], data["details"]) == (2, 1, ["€ 10.005,00"])
+    assert data["notify"] is True
 
     ticket_id = next(key for key, row in tracker.data["tickets"].items() if row["number"] == "ZZ00000")
     await command("remove", ticket_id=ticket_id)
@@ -82,3 +83,27 @@ async def test_ticket_sensors_follow_results_and_fire_one_event(hass: HomeAssist
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not tracker.update_listeners
+
+
+@pytest.mark.freeze_time("2026-11-10T22:30:00+01:00")
+async def test_lottery_without_notifications_still_reports_but_stays_quiet(hass: HomeAssistant):
+    tracker = LotteryTracker(hass, None)
+    await tracker.load()
+    notify = AsyncMock()
+    hass.services.async_register("notify", "mobile_app_test", notify)
+    await tracker.configure(["mobile_app_test"], "all", overlay=True, products=["postcode"])
+    assert tracker.data["settings"]["notify_products"] == ["postcode"]
+    await tracker.add({"product": "staats", "number": "AB12341", "draw_date": "2026-11-10"})
+    events, celebrations = [], []
+    hass.bus.async_listen(EVENT_RESULT, events.append)
+    tracker.celebration_listeners.add(celebrations.append)
+    with patch.object(tracker, "_get_page", AsyncMock(return_value=public_page())), \
+            patch.object(tracker, "_refresh_jackpot", AsyncMock()):
+        await tracker.refresh()
+    await hass.async_block_till_done()
+    assert [event.data["notify"] for event in events] == [False]
+    assert events[0].data["won"] is True
+    assert not celebrations and not notify.await_count and not tracker.data["outbox"]
+
+    await tracker.configure(["mobile_app_test"], "all")
+    assert tracker.data["settings"]["notify_products"] == ["postcode"]

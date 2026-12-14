@@ -429,7 +429,7 @@ class LotteryTracker:
                     self.archive_errors = {key for key in self.archive_errors if key[0] != number}
             await self.store.async_save(self.data)
 
-    async def configure(self, targets, mode, *, overlay=None, sound=None):
+    async def configure(self, targets, mode, *, overlay=None, sound=None, products=None):
         targets = list(dict.fromkeys(targets))
         async with self.lock:
             settings = self.data["settings"]
@@ -441,6 +441,9 @@ class LotteryTracker:
                 settings["overlay"] = overlay
             if sound is not None:
                 settings["sound"] = sound
+            if products is not None:
+                selected = set(products)
+                settings["notify_products"] = [product for product in SOURCES if product in selected]
             if mode == "off":
                 self.data["outbox"].clear()
             else:
@@ -994,14 +997,17 @@ class LotteryTracker:
             winners = [item for item in results if item["status"] in ("won", "postcode_win")]
             key = f"{product}-{period}"
             title = f"{SOURCES[product]} · {results[0]['label']}"
+            notify = product in settings.get("notify_products", SOURCES)
             self.result_events.append({
-                "product": product, "product_name": SOURCES[product],
+                "product": product, "product_name": SOURCES[product], "notify": notify,
                 "draw": results[0]["label"], "period": period,
                 "status": "won" if winners else "none", "won": bool(winners),
                 "tickets": len(results), "winning_tickets": len(winners),
                 "details": [detail for item in winners for detail in item["details"]],
                 "url": f"/{PANEL}?trekking={key}",
             })
+            if not notify:
+                continue
             if winners and (settings.get("overlay") or settings.get("sound")):
                 details = winners[0]["details"]
                 celebrations.append({

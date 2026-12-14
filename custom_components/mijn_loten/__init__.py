@@ -19,7 +19,7 @@ from .vrienden_personal import STORE_KEY, VriendenPersonalView
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.14.1"
+CARD_MODULE = f"{CARD_URL}?v=0.14.1-2"
 PLATFORMS = [Platform.SENSOR]
 
 
@@ -186,6 +186,7 @@ async def _remove(hass, connection, msg):
     vol.Required("mode"): vol.In(("off", "all", "wins")),
     vol.Optional("overlay"): bool,
     vol.Optional("sound"): bool,
+    vol.Optional("products"): vol.All([vol.In(tuple(SOURCES))], vol.Length(max=len(SOURCES))),
 })
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -195,6 +196,7 @@ async def _settings(hass, connection, msg):
             await tracker.configure(
                 msg.get("targets", [msg["target"]] if msg.get("target") else []),
                 msg["mode"], overlay=msg.get("overlay"), sound=msg.get("sound"),
+                products=msg.get("products"),
             )
         except ValueError as err:
             connection.send_error(msg["id"], "invalid_target", str(err))
