@@ -44,6 +44,16 @@ POSTCODE_DRAW_LABELS = {
 }
 STAATS_GROUPS = {"straatje": 10, "straat": 10, "boulevardje": 100, "boulevard": 100}
 _NUXT = re.compile(r'<script\b[^>]*\bdata-nuxt-data(?:=|\s)[^>]*>(.*?)</script>', re.S)
+_PRIZE_AMOUNT = re.compile(r"€\s*([0-9]+(?:\.[0-9]{3})*(?:,[0-9]{2})?)(?![0-9.,]*[0-9])")
+
+
+def automation_prizes(result):
+    """Expose amounts without copying descriptions that can contain ticket numbers."""
+    return [
+        f"€ {amount}"
+        for detail in result.get("details", [])
+        for amount in _PRIZE_AMOUNT.findall(detail)
+    ]
 
 
 class SourceFormatError(ValueError):

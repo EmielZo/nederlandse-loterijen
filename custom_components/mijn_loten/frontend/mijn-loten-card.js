@@ -845,6 +845,11 @@ class MijnLotenCard extends HTMLElement {
             <summary><ha-icon icon="mdi:bell-outline"></ha-icon> Meldingen
               <ha-icon class="chevron" icon="mdi:chevron-down"></ha-icon></summary>
             <form id="settings-form">
+              <fieldset id="notify-products">
+                <legend>Meldingen voor deze loterijen</legend>
+                <div id="notify-product-options" class="draw-options"></div>
+              </fieldset>
+              <p class="notice">Geldt voor mobiele meldingen, de prijsmelding op het beginscherm en automations.</p>
               <div class="fields">
                 <label>Mobiele meldingen<select name="mode">
                   <option value="off">Uit</option>
@@ -1859,6 +1864,7 @@ class MijnLotenCard extends HTMLElement {
     this.send("settings", {
       mode: form.mode.value, targets,
       overlay: form.overlay.checked, sound: form.sound.checked,
+      products: [...this.$("notify-product-options").querySelectorAll("input:checked")].map((item) => item.value),
     }, "Meldingen opgeslagen.");
   }
 
@@ -1971,12 +1977,27 @@ class MijnLotenCard extends HTMLElement {
     if (!this.settingsInitialized || !this.$("notifications").open || resetSettings) {
       const fields = this.settingsForm.elements;
       this.renderDevices(snapshot.targets, snapshot.settings.targets || []);
+      this.renderNotifyProducts(snapshot.settings.notify_products || this.supportedProducts);
       fields.mode.value = snapshot.settings.mode || "off";
       fields.overlay.checked = Boolean(snapshot.settings.overlay);
       fields.sound.checked = Boolean(snapshot.settings.sound);
       this.$("no-targets").hidden = Boolean(snapshot.targets.length);
       this.updateTarget();
       this.settingsInitialized = true;
+    }
+  }
+
+  renderNotifyProducts(selected) {
+    const options = this.$("notify-product-options");
+    options.replaceChildren();
+    for (const product of this.supportedProducts) {
+      const label = element("label", "", "check");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.value = product;
+      checkbox.checked = selected.includes(product);
+      label.append(checkbox, element("span", PRODUCT[product]));
+      options.append(label);
     }
   }
 
