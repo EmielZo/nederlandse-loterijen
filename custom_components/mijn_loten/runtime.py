@@ -21,7 +21,7 @@ from .number_games import (
 from .results import (
     POSTCODE_API, POSTCODE_DRAW_CODES, POSTCODE_HEADERS, POSTCODE_PATTERN, POSTCODE_URL,
     EUROJACKPOT_HOME, EUROJACKPOT_URL, EURO_POULE_API, EURO_POULE_URL, STAATS_GROUPS, STAATS_HOME, STAATS_URL, TICKET_PATTERN,
-    match_eurojackpot_lines, match_postcode, match_staats_entry, parse_euro_poule, parse_eurojackpot,
+    automation_prizes, match_eurojackpot_lines, match_postcode, match_staats_entry, parse_euro_poule, parse_eurojackpot,
     parse_eurojackpot_jackpot, parse_staats,
     parse_staats_jackpot, postcode_draw_codes, postcode_draw_date, postcode_draw_label, postcode_waiting,
     SourceFormatError, valid_eurojackpot_numbers, waiting,
@@ -35,6 +35,7 @@ LEGACY_PANEL = "mijn-loten"
 TIMEOUT = ClientTimeout(total=18)
 NL = ZoneInfo("Europe/Amsterdam")
 INTERVAL = timedelta(minutes=10)
+EVENT_RESULT = f"{DOMAIN}_result"
 SOURCES = {"staats": "Staatsloterij", "postcode": "Postcode Loterij", "eurojackpot": "Eurojackpot", **NUMBER_GAMES,
            "vrienden": "VriendenLoterij"}
 JACKPOT_SOURCES = {
@@ -82,6 +83,8 @@ class LotteryTracker:
         self.jackpots = {}
         self.number_retry = {}
         self.celebration_listeners = set()
+        self.update_listeners = set()
+        self.result_events = []
 
     async def load(self):
         self.data = await self.store.async_load() or {"tickets": {}, "settings": {}, "outbox": {}}
@@ -426,7 +429,7 @@ class LotteryTracker:
                     self.archive_errors = {key for key in self.archive_errors if key[0] != number}
             await self.store.async_save(self.data)
 
-    async def configure(self, targets, mode, *, overlay=None, sound=None):
+    async def configure(self, targets, mode, *, overlay=None, sound=None, products=None):
         targets = list(dict.fromkeys(targets))
         async with self.lock:
             settings = self.data["settings"]
@@ -438,6 +441,9 @@ class LotteryTracker:
                 settings["overlay"] = overlay
             if sound is not None:
                 settings["sound"] = sound
+            if products is not None:
+                selected = set(products)
+                settings["notify_products"] = [product for product in SOURCES if product in selected]
             if mode == "off":
                 self.data["outbox"].clear()
             else:
@@ -760,6 +766,7 @@ class LotteryTracker:
                 changes.append((ticket, result))
             celebrations = self._apply("vrienden", changes)
             await self.store.async_save(self.data)
+            self._fire_results()
             for celebration in celebrations:
                 for listener in tuple(self.celebration_listeners):
                     listener(celebration)
@@ -986,10 +993,24 @@ class LotteryTracker:
                 continue
             if is_new:
                 eligible.setdefault(result["period"], []).append(result)
+        reported_draws = self.data.setdefault("reported_draws", {})
         for period, results in eligible.items():
             winners = [item for item in results if item["status"] in ("won", "postcode_win")]
             key = f"{product}-{period}"
             title = f"{SOURCES[product]} · {results[0]['label']}"
+            notify = product in settings.get("notify_products", SOURCES)
+            if key not in reported_draws:
+                reported_draws[key] = True
+                self.result_events.append({
+                    "product": product, "product_name": SOURCES[product], "notify": notify,
+                    "draw": results[0]["label"], "period": period,
+                    "status": "won" if winners else "none", "won": bool(winners),
+                    "tickets": len(results), "winning_tickets": len(winners),
+                    "details": [amount for item in winners for amount in automation_prizes(item)],
+                    "url": f"/{PANEL}?trekking={key}",
+                })
+            if not notify:
+                continue
             if winners and (settings.get("overlay") or settings.get("sound")):
                 details = winners[0]["details"]
                 celebrations.append({
@@ -1082,6 +1103,7 @@ class LotteryTracker:
                 if product != "vrienden":
                     self.errors.pop(product, None)
             await self.store.async_save(self.data)
+            self._fire_results()
             for celebration in celebrations:
                 for listener in tuple(self.celebration_listeners):
                     listener(celebration)
@@ -1089,3 +1111,15 @@ class LotteryTracker:
         await gather(*(self._refresh_jackpot(now, product) for product in JACKPOT_SOURCES))
         await self._archive_postcode(now)
         await self._poll_vrienden_personal(now)
+        self.async_updated()
+
+    def _fire_results(self):
+        """Put each new draw result on the event bus so automations can react."""
+        events, self.result_events = self.result_events, []
+        for event in events:
+            self.hass.bus.async_fire(EVENT_RESULT, event)
+
+    def async_updated(self):
+        """Tell the optional entities that tickets, results or jackpots changed."""
+        for listener in tuple(self.update_listeners):
+            listener()
