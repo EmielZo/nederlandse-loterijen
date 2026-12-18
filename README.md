@@ -19,15 +19,20 @@ Met **Lees screenshot** vult de kaart leesbare lotnummers, speelrijen of een Bin
 
 **Vereist Home Assistant 2026.1 of nieuwer.** Voor pushmeldingen heb je de Home Assistant-app op iOS of Android nodig.
 
+### Via de catalogus
+
+1. Open **HACS** en zoek op **Nederlandse Loterijen**. Ga in Home Assistant 2026.11 of nieuwer naar **Instellingen → Marketplace** en zoek daar op dezelfde naam.
+2. Installeer **Nederlandse Loterijen**. Herstart Home Assistant als het systeem daarom vraagt.
+3. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen** en kies **Nederlandse Loterijen**.
+4. Open **Nederlandse Loterijen** in het zijmenu. De pagina staat op `/nederlandse-loterijen`. Oude links naar `/mijn-loten` worden doorgestuurd.
+
+### Via een aangepaste repository
+
+Verschijnt **Nederlandse Loterijen** niet in de zoekresultaten? Open **Aangepaste repositories** via het menu in HACS of Marketplace en voeg `https://github.com/EmielZo/nederlandse-loterijen` toe als **Integratie**. Zoek opnieuw en ga verder bij stap 2 hierboven.
+
 [![Open deze integratie in Home Assistant](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=EmielZo&repository=nederlandse-loterijen&category=integration)
 
-1. Ga in Home Assistant 2026.11 of nieuwer naar **Instellingen → Marketplace** en open **Aangepaste repositories** via het menu. Gebruik bij een oudere Home Assistant-versie het menu **HACS → Aangepaste repositories**.
-2. Voeg de URL van deze openbare GitHub-repository toe als **Integratie**. Zodra het project in de catalogus staat, kun je ook zoeken op **Nederlandse Loterijen**.
-3. Installeer **Nederlandse Loterijen**. Herstart Home Assistant als het systeem daarom vraagt.
-4. Ga naar **Instellingen → Apparaten & diensten → Integratie toevoegen** en kies **Nederlandse Loterijen**.
-5. Open **Nederlandse Loterijen** in het zijmenu. De pagina staat op `/nederlandse-loterijen`. Oude links naar `/mijn-loten` worden doorgestuurd.
-
-Je kunt ook handmatig installeren. Kopieer de map `custom_components/mijn_loten` uit deze download naar `custom_components` in je Home Assistant-configuratiemap. Herstart Home Assistant en volg stap 4 en 5.
+Je kunt ook handmatig installeren. Kopieer de map `custom_components/mijn_loten` uit deze download naar `custom_components` in je Home Assistant-configuratiemap. Herstart Home Assistant en volg stap 3 en 4 hierboven.
 <!-- ha-marketplace:exclude-end -->
 
 ### Op je eigen dashboard
@@ -35,7 +40,7 @@ Je kunt ook handmatig installeren. Kopieer de map `custom_components/mijn_loten`
 Het zijmenu werkt na het toevoegen van de integratie. Gebruik het plusje bij de loterij om het invoervenster voor die loterij te openen. Vernieuw Home Assistant zodat de dashboardmelding geladen kan worden. Voor een extra kaart op je eigen dashboard voeg je bij **Instellingen → Dashboards → ⋮ → Bronnen** deze bron toe als **JavaScript-module**.
 
 ```text
-/mijn_loten_static/mijn-loten-card.js?v=0.14.1
+/mijn_loten_static/mijn-loten-card.js?v=0.14.2
 ```
 
 Open daarna een dashboard in de bewerkmodus en kies de kaart **Nederlandse Loterijen**. Je kunt ook deze YAML gebruiken.
@@ -87,9 +92,50 @@ Bij **Doorlopend dezelfde getallen** gebruikt Home Assistant je vaste selectie v
 
 Het beeldmerk komt uit de [persbeelden van de VriendenLoterij](https://www.vriendenloterij.nl/over/pers/beeld).
 
+## Sensoren en automations
+
+De integratie maakt sensoren aan onder het apparaat **Nederlandse Loterijen**.
+
+- **Jackpot Staatsloterij**, **Jackpot Eurojackpot** en **Jackpot Lotto** · het bedrag in euro's, met de trekkingsdatum als attribuut.
+- **Volgende trekking** · de eerstvolgende trekkingsdatum waarvoor een lot op de uitslag wacht.
+- **Eén sensor per lot** · de status `waiting`, `won`, `postcode_win`, `none` of `review`, met de trekking en eventuele prijsbedragen als attributen. De sensornaam gebruikt een willekeurige code. De sensor verdwijnt als je het lot verwijdert.
+
+Bij een nieuwe uitslag geeft de integratie per loterij en trekking één event `mijn_loten_result`. Opnieuw controleren of Home Assistant herstarten geeft voor die uitslag geen tweede event.
+
+### Uitslagen via WhatsApp
+
+Heb je al een WhatsApp-meldingsdienst ingesteld in Home Assistant? Maak dan een automatisering en plak dit voorbeeld in de YAML-editor. Vervang `notify.whatsapp` door jouw WhatsApp-meldingsentiteit. Als jouw dienst een eigen actie levert, kies die actie in de automatisering en gebruik dezelfde berichttekst.
+
+```yaml
+alias: Loterijuitslag via WhatsApp
+triggers:
+  - trigger: event
+    event_type: mijn_loten_result
+    event_data:
+      notify: true
+actions:
+  - action: notify.send_message
+    target:
+      entity_id: notify.whatsapp
+    data:
+      message: >-
+        {{ trigger.event.data.product_name }} · {{ trigger.event.data.draw }}:
+        {% if trigger.event.data.details %}
+          Prijs: {{ trigger.event.data.details | join(', ') }}
+        {% elif trigger.event.data.won %}
+          Prijs gevonden. Bekijk de uitslag in Home Assistant.
+        {% else %}
+          Geen prijs.
+        {% endif %}
+```
+
+Voeg `won: true` toe onder `event_data` als je alleen bij prijs een bericht wilt. Het veld `details` bevat alleen beschikbare prijsbedragen. Het event bevat verder `product`, `product_name`, `draw`, `period`, `status`, `won`, `tickets`, `winning_tickets`, `url` en `notify`.
+
+Onder **Meldingen → Meldingen voor deze loterijen** kies je per loterij of je meldingen wilt. De keuze geldt voor pushmeldingen en de melding op het beginscherm. In het event staat dan `notify: false`, zodat je eigen automations dezelfde keuze kunnen volgen. De sensoren blijven voor alle loterijen bijwerken.
+
 ## Uitslagbronnen en privacy
 
-Nederlandse Loterijen leest de [officiële Staatsloterij-uitslag](https://staatsloterij.nederlandseloterij.nl/trekkingsuitslag) en de [officiële Postcode Loterij-uitslagen](https://www.postcodeloterij.nl/uitslagen). Bij de Postcode Loterij stuurt Home Assistant de opgegeven postcode naar de openbare uitslagzoeker van de aanbieder. Staatslotnummers, gewone Eurojackpot-getallen en lotgegevens van Lotto, Lucky Day en Miljoenenspel worden lokaal vergeleken. Voor het Eurojackpot Poulespel stuurt Home Assistant het opgegeven Poulespel-nummer naar de officiële Poulespel-zoeker. Lotgegevens en eerdere uitslagen staan in de lokale opslag voor de integratie en verschijnen niet als Home Assistant-entiteiten. De pushmelding bevat de naam van de loterij, de trekking en een samenvatting zonder lotnummer, postcode of IBAN. Als je persoonlijke controle inschakelt, stuurt Home Assistant je IBAN rechtstreeks naar de officiële [VriendenLoterij-uitslagchecker](https://www.vriendenloterij.nl/uitslagen/).
+Nederlandse Loterijen leest de [officiële Staatsloterij-uitslag](https://staatsloterij.nederlandseloterij.nl/trekkingsuitslag) en de [officiële Postcode Loterij-uitslagen](https://www.postcodeloterij.nl/uitslagen). Bij de Postcode Loterij stuurt Home Assistant de opgegeven postcode naar de openbare uitslagzoeker van de aanbieder. Staatslotnummers, gewone Eurojackpot-getallen en lotgegevens van Lotto, Lucky Day en Miljoenenspel worden lokaal vergeleken. Voor het Eurojackpot Poulespel stuurt Home Assistant het opgegeven Poulespel-nummer naar de officiële Poulespel-zoeker. Lotnummers, postcodes, speelrijen en eerdere uitslagen staan in de lokale opslag voor de integratie. Sensoren en uitslagevents gebruiken de trekkingsgegevens, uitslagstatus en beschikbare prijsbedragen. Lotnummers, postcodes, IBAN’s en de namen die je op je loterijkaart invult, blijven in de afgeschermde omgeving. De pushmelding bevat de naam van de loterij, de trekking en een samenvatting zonder lotnummer, postcode of IBAN. Als je persoonlijke controle inschakelt, stuurt Home Assistant je IBAN rechtstreeks naar de officiële [VriendenLoterij-uitslagchecker](https://www.vriendenloterij.nl/uitslagen/).
 
 De uitslagpagina’s en uitslagzoeker kunnen wijzigen. Bij een bronfout blijft de vorige gecontroleerde uitslag zichtbaar. Bij een ontbrekende of onduidelijke prijzentabel geeft de kaart aan dat controle nodig is of dat de uitslag nog wordt afgewacht. Dit is een onafhankelijk hobbyproject. Gebruik de officiële uitslag om te controleren of en hoe je een prijs kunt innen.
 
