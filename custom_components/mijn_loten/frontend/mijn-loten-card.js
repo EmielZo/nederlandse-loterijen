@@ -729,7 +729,7 @@ class MijnLotenCard extends HTMLElement {
                 </fieldset>
                 <label id="million-codes-field" class="full-width" hidden>
                   Lotnummers
-                  <textarea name="million_codes" rows="4" maxlength="1600" spellcheck="false"
+                  <textarea name="million_codes" rows="4" spellcheck="false"
                     placeholder="01234 A" aria-describedby="million-help"></textarea>
                   <span id="million-help" class="notice">Vijf cijfers en één letter per lot. Plak meerdere nummers onder elkaar.</span>
                 </label>
@@ -742,7 +742,7 @@ class MijnLotenCard extends HTMLElement {
                 </fieldset>
                 <label id="euro-poule-field" class="full-width" hidden>
                   Poulespel-nummers
-                  <textarea name="euro_poule_codes" rows="4" maxlength="800" inputmode="numeric"
+                  <textarea name="euro_poule_codes" rows="4" inputmode="numeric"
                     placeholder="Plak één of meer nummers" aria-describedby="euro-poule-help"></textarea>
                   <span id="euro-poule-help" class="notice">Plak je nummers onder elkaar of op één regel, gescheiden door spaties, komma’s of puntkomma’s.</span>
                 </label>
@@ -771,7 +771,7 @@ class MijnLotenCard extends HTMLElement {
                     <option value="bingo">Eredivisie Bingo</option>
                   </select></label>
                   <label id="vrienden-lot-input" class="full-width">Lotnummers, één per regel
-                    <textarea name="vrienden_numbers" spellcheck="false" maxlength="400" placeholder="12345-AB"></textarea>
+                    <textarea name="vrienden_numbers" spellcheck="false" placeholder="12345-AB"></textarea>
                     <span class="notice">Uur-, dag- en weekprijzen worden vergeleken met de openbare winnaarslijst. Vul alleen lotnummers in.</span>
                   </label>
                   <fieldset id="vrienden-extra-input" class="full-width draw-options">
@@ -1164,13 +1164,12 @@ class MijnLotenCard extends HTMLElement {
         this.screenshotStatus("15 bingogetallen ingevuld. Vergelijk ze met je kaart en kies de juiste Bingo-uitslagdatum.");
       } else {
         const summary = filled === 1 ? "1 speelrij ingevuld." : `${filled} speelrijen ingevuld.`;
-        const limit = filled < rows.length ? " De lijst heeft de maximale lengte bereikt." : "";
         const options = {
           lotto: "Stel de trekkingsdatum en Lotto XL of Super Zaterdag zelf in.",
           luckyday: "Kies de trekkingsdatum en controleer de inleg en het Bonusspel per lot.",
           eurojackpot: "Kies zelf de trekkingsdatum of trekkingsdatums.",
         };
-        this.screenshotStatus(`${summary}${limit}${proposed} Controleer of alle getallen en speelrijen kloppen. ${options[game]}`);
+        this.screenshotStatus(`${summary}${proposed} Controleer of alle getallen en speelrijen kloppen. ${options[game]}`);
       }
     } catch (error) {
       if (this.screenshotController === controller) {
@@ -1202,11 +1201,11 @@ class MijnLotenCard extends HTMLElement {
       return 1;
     }
     if (SCREENSHOT_NUMBER_TYPES[game]) {
-      const [field, separator, maximum] = {
-        poule: [form.euro_poule_codes, /[\s,;]+/, 30],
+      const [field, separator, maximum = Infinity] = {
+        poule: [form.euro_poule_codes, /[\s,;]+/],
         "staats-bundle": [form.numbers, /[\r\n,;]+/, BUNDLE[form.lot_type.value]?.[1]],
-        miljoenenspel: [form.million_codes, /[\r\n,;]+/, 100],
-        vrienden: [form.vrienden_numbers, /[\r\n,;]+/, 30],
+        miljoenenspel: [form.million_codes, /[\r\n,;]+/],
+        vrienden: [form.vrienden_numbers, /[\r\n,;]+/],
       }[game];
       const existing = field.value.split(separator).map((code) => code.trim()).filter(Boolean);
       const canonical = (code) => code.replace(game === "vrienden" ? /[\s–—-]+/g : /\s+/g, "").toUpperCase();
@@ -1225,10 +1224,7 @@ class MijnLotenCard extends HTMLElement {
         row.querySelector(".lotto-draw select").value === "both"
       ));
     });
-    const maximum = standardRows ? 30 : 100;
-    const available = maximum - list.childElementCount + slots.length;
-    const selected = rows.slice(0, available);
-    for (const { numbers, bonus, stake } of selected) {
+    for (const { numbers, bonus, stake } of rows) {
       const row = slots.shift() ?? (standardRows ? this.appendGameLine(game) : this.appendEuroLine());
       if (standardRows) {
         row.querySelector(".game-numbers").value = numbers.join(" ");
@@ -1254,12 +1250,11 @@ class MijnLotenCard extends HTMLElement {
         [...row.querySelectorAll("input")].forEach((input, index) => { input.value = values[index]; });
       }
     }
-    return selected.length;
+    return rows.length;
   }
 
   appendGameLine(product) {
     const list = this.$("game-lines");
-    if (list.childElementCount >= 30) return null;
     const row = element("div", "", "euro-line");
     const isLotto = product === "lotto";
     const stakeOptions = Array.from({ length: 15 }, (_, index) => {
@@ -1329,7 +1324,6 @@ class MijnLotenCard extends HTMLElement {
         row.querySelector(".lotto-draw").hidden = !superOptions;
       }
     });
-    this.$("add-game-line").disabled = rows.length >= 30;
   }
 
   appendEuroLine() {
@@ -1365,7 +1359,6 @@ class MijnLotenCard extends HTMLElement {
       row.querySelector(".row-title").textContent = `Speelrij ${index + 1}`;
       row.querySelector("button")?.setAttribute("aria-label", `Verwijder speelrij ${index + 1}`);
     });
-    this.$("add-euro-line").disabled = rows.length >= 100;
   }
 
   appendEuroDate() {
@@ -1668,8 +1661,8 @@ class MijnLotenCard extends HTMLElement {
       fields.euro_kind = form.euro_kind.value;
       if (fields.euro_kind === "poule") {
         const codes = form.euro_poule_codes.value.split(/[\s,;]+/).filter(Boolean);
-        if (!codes.length || codes.length > 30) {
-          this.feedback("Vul één tot dertig Poulespel-nummers in.", true);
+        if (!codes.length) {
+          this.feedback("Vul ten minste één Poulespel-nummer in.", true);
           return;
         }
         if (this.batchPouleAvailable) {
