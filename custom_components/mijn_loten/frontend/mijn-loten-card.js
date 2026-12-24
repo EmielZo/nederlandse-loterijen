@@ -1005,7 +1005,6 @@ class MijnLotenCard extends HTMLElement {
     this.$("game-lines").replaceChildren();
     this.$("euro-lines").replaceChildren();
     this.$("euro-dates").replaceChildren();
-    this.$("add-euro-date").disabled = false;
     const form = this.ticketForm.elements;
     form.product.value = product;
     form.number.readOnly = editing;
@@ -1374,12 +1373,10 @@ class MijnLotenCard extends HTMLElement {
     remove.setAttribute("aria-label", "Verwijder extra trekkingsdatum");
     remove.addEventListener("click", () => {
       row.remove();
-      this.$("add-euro-date").disabled = false;
       this.$("add-euro-date").focus();
     });
     row.append(select, remove);
     list.append(row);
-    this.$("add-euro-date").disabled = list.childElementCount >= 23;
     return row;
   }
 
