@@ -6,6 +6,8 @@ Gemaakt door [Emiel Zo](https://github.com/EmielZo), met hulp van ChatGPT.
 
 Volg Staatsloterij, Postcode Loterij, Eurojackpot, Lotto, Lucky Day, Miljoenenspel en VriendenLoterij in Home Assistant. Nederlandse Loterijen controleert openbare trekkingsuitslagen en kan een melding sturen naar de Home Assistant-app. Als je erop tikt, opent Home Assistant de bijbehorende trekking met de prijsdetails en een link naar de officiële uitslag.
 
+**Nieuw in v0.14.3** · Je kunt meer dan 30 loten en postcodes bewaren. Er is geen vaste bovengrens meer voor het aantal invoeren, losse lotnummers of speelrijen. De omvang van een Straat of Boulevard blijft gelijk. Bestaande loten en uitslagen blijven bewaard. Werk de integratie bij, herstart Home Assistant en vernieuw de pagina. [Lees de versienotities](docs/release-v0.14.3.md).
+
 Met **Lees screenshot** vult de kaart leesbare lotnummers, speelrijen of een Bingokaart voor je in. Controleer de voorgestelde gegevens en sla daarna je lot op.
 
 [Bekijk de controletijden per loterij en wanneer je een melding krijgt](docs/uitslagcontrole.md).
@@ -40,7 +42,7 @@ Je kunt ook handmatig installeren. Kopieer de map `custom_components/mijn_loten`
 Het zijmenu werkt na het toevoegen van de integratie. Gebruik het plusje bij de loterij om het invoervenster voor die loterij te openen. Vernieuw Home Assistant zodat de dashboardmelding geladen kan worden. Voor een extra kaart op je eigen dashboard voeg je bij **Instellingen → Dashboards → ⋮ → Bronnen** deze bron toe als **JavaScript-module**.
 
 ```text
-/mijn_loten_static/mijn-loten-card.js?v=0.14.2
+/mijn_loten_static/mijn-loten-card.js?v=0.14.3
 ```
 
 Open daarna een dashboard in de bewerkmodus en kies de kaart **Nederlandse Loterijen**. Je kunt ook deze YAML gebruiken.

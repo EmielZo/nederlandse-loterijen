@@ -19,7 +19,7 @@ from .vrienden_personal import STORE_KEY, VriendenPersonalView
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 CARD_URL = "/mijn_loten_static/mijn-loten-card.js"
-CARD_MODULE = f"{CARD_URL}?v=0.14.2"
+CARD_MODULE = f"{CARD_URL}?v=0.14.3"
 PLATFORMS = [Platform.SENSOR]
 
 
@@ -94,7 +94,7 @@ async def _state(hass, connection, msg):
     vol.Required("type"): f"{DOMAIN}/add",
     vol.Required("product"): vol.In(tuple(SOURCES)),
     vol.Optional("number"): vol.All(str, vol.Length(min=1, max=20)),
-    vol.Optional("numbers"): vol.All([vol.All(str, vol.Length(min=1, max=20))], vol.Length(max=100)),
+    vol.Optional("numbers"): [vol.All(str, vol.Length(min=1, max=20))],
     vol.Optional("lot_type"): vol.In(("single", *STAATS_GROUPS)),
     vol.Optional("draw_kind"): vol.In(tuple(POSTCODE_DRAW_CODES)),
     vol.Optional("name"): vol.All(str, vol.Length(max=50)),
@@ -111,19 +111,19 @@ async def _state(hass, connection, msg):
         vol.Optional("lotto_draw"): vol.In(("first", "both", "second")),
         vol.Optional("stake"): int,
         vol.Optional("bonus"): bool,
-    }], vol.Length(min=1, max=30)),
+    }], vol.Length(min=1)),
     vol.Optional("euro_numbers"): vol.All([int], vol.Length(min=5, max=5)),
     vol.Optional("euro_bonus"): vol.All([int], vol.Length(min=2, max=2)),
     vol.Optional("vrienden_kind"): vol.In(("lot", "bingo")),
     vol.Optional("vrienden_extras"): vol.All([vol.In(("pasen", "herfst", "kerst"))], vol.Length(max=3)),
     vol.Optional("vrienden_bingo"): vol.All([int], vol.Length(min=15, max=15)),
     vol.Optional("euro_kind"): vol.In(("lines", "poule")),
-    vol.Optional("euro_poule_codes"): vol.All([vol.All(str, vol.Length(min=1, max=20))], vol.Length(min=1, max=30)),
-    vol.Optional("euro_dates"): vol.All([vol.All(str, vol.Length(max=10))], vol.Length(min=1, max=24)),
+    vol.Optional("euro_poule_codes"): vol.All([vol.All(str, vol.Length(min=1, max=20))], vol.Length(min=1)),
+    vol.Optional("euro_dates"): vol.All([vol.All(str, vol.Length(max=10))], vol.Length(min=1)),
     vol.Optional("euro_lines"): vol.All([{
         vol.Required("euro_numbers"): vol.All([int], vol.Length(min=5, max=5)),
         vol.Required("euro_bonus"): vol.All([int], vol.Length(min=2, max=2)),
-    }], vol.Length(min=1, max=100)),
+    }], vol.Length(min=1)),
 })
 @websocket_api.require_admin
 @websocket_api.async_response

@@ -174,3 +174,21 @@ test("VriendenLoterij links select the right hourly draw and the popup follows t
   show = false;
   assert.equal(await celebrationPrize({ product: "vrienden", id }, hass), "");
 });
+
+test("screenshot imports keep large lists and still respect fixed Staatsloterij bundles", () => {
+  const elements = {
+    euro_poule_codes: { value: "" }, vrienden_numbers: { value: "" },
+    million_codes: { value: "" }, numbers: { value: "" }, lot_type: { value: "straat" },
+  };
+  const context = { ticketForm: { elements } };
+  const fill = MijnLotenCard.prototype.fillScreenshotRows.bind(context);
+  const codes = Array.from({ length: 125 }, (_, i) => String(10000 + i));
+  for (const [game, field] of [["poule", "euro_poule_codes"], ["vrienden", "vrienden_numbers"],
+    ["miljoenenspel", "million_codes"]]) {
+    assert.equal(fill(game, codes), codes.length);
+    assert.deepEqual(elements[field].value.split("\n"), codes);
+    assert.equal(fill(game, codes), 0);
+  }
+  assert.equal(fill("staats-bundle", codes), 10);
+  assert.equal(elements.numbers.value.split("\n").length, 10);
+});

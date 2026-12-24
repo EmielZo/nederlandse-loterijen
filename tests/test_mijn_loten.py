@@ -499,14 +499,14 @@ async def test_setup_storage_and_clickable_notification(
         await command(
             "add", product="eurojackpot", euro_dates=["2026-12-04", "2026-12-11"],
             euro_lines=[
-                {"euro_numbers": [1, 2, 3, 4, 5], "euro_bonus": [7, 9]},
+                *[{"euro_numbers": [1, 2, 3, 4, 5], "euro_bonus": [7, 9]} for _ in range(100)],
                 {"euro_numbers": [11, 33, 38, 42, 47], "euro_bonus": [10, 11]},
             ],
         )
         await hass.async_block_till_done()
         euro = next(ticket for ticket in (await command("state"))["tickets"] if ticket["draw_date"] == "2026-12-04")
-        assert euro["result"]["details"][0] == "Prijs op 1 van 2 speelrijen"
-        assert len(euro["euro_lines"]) == 2
+        assert euro["result"]["details"][0] == "Prijs op 1 van 101 speelrijen"
+        assert len(euro["euro_lines"]) == 101
     with patch.object(tracker, "_poule_result", AsyncMock(return_value=parse_euro_poule(
         poule_payload("CLOSED_FOR_SALES", None),
     ))):
@@ -516,17 +516,17 @@ async def test_setup_storage_and_clickable_notification(
         assert poule["draw_date"] == "2026-12-08"
         assert poule["result"]["status"] == "waiting"
         await hass.async_block_till_done()
-    four = ["001235", "001236", "001237", "001238"]
+    codes = [f"{i:06d}" for i in range(2000, 2031)]
     with patch.object(tracker, "_poule_result", AsyncMock(return_value=parse_euro_poule(
         poule_payload("CLOSED_FOR_SALES", None),
     ))) as lookup:
-        batch = await command("add", product="eurojackpot", euro_kind="poule", euro_poule_codes=four)
+        batch = await command("add", product="eurojackpot", euro_kind="poule", euro_poule_codes=codes)
         assert {ticket["number"] for ticket in batch["tickets"] if ticket.get("euro_kind") == "poule"} == {
-            "001234", *four,
+            "001234", *codes,
         }
-        await command("add", product="eurojackpot", euro_kind="poule", euro_poule_codes=four)
+        await command("add", product="eurojackpot", euro_kind="poule", euro_poule_codes=codes)
         await hass.async_block_till_done()
-        assert lookup.await_count == 4
+        assert lookup.await_count == len(codes)
     with patch.object(tracker, "_poule_result", AsyncMock(side_effect=[
         parse_euro_poule(poule_payload("CLOSED_FOR_SALES", None)), ValueError("Niet gevonden"),
     ])):
