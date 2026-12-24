@@ -152,11 +152,6 @@ class LotteryTracker:
             },
         }
 
-    def _at_capacity(self, extra=1):
-        tickets = self.data["tickets"].values()
-        count = sum(item["product"] != "postcode" for item in tickets)
-        return count + len({item["number"] for item in tickets if item["product"] == "postcode"}) + extra > 30
-
     async def set_postcode_draws(self, number, name, draw_kinds, *, replace):
         """Apply the checked draws as one change, retaining disabled draw history."""
         number = re.sub(r"\s+", "", number).upper()
@@ -171,8 +166,6 @@ class LotteryTracker:
             }
             if not selected and not (replace and existing):
                 raise ValueError("Vink ten minste één trekking aan.")
-            if not existing and self._at_capacity():
-                raise ValueError("Er kunnen maximaal 30 postcodes en Staatslot-invoeren worden bijgehouden.")
 
             for draw_kind in POSTCODE_DRAW_CODES:
                 ticket = existing.get(draw_kind)
@@ -218,8 +211,6 @@ class LotteryTracker:
 
                 if any(overlaps(existing_ticket, new_ticket) for existing_ticket in existing for new_ticket in entries):
                     raise ValueError("Dit lotnummer of deze Bingokaart staat al in het overzicht.")
-                if self._at_capacity(len(entries)):
-                    raise ValueError("Er kunnen maximaal 30 lotinvoeren en postcodes worden bijgehouden.")
                 for fields in entries:
                     ticket_id = uuid4().hex
                     tickets[ticket_id] = {
@@ -231,8 +222,6 @@ class LotteryTracker:
         if product in NUMBER_GAMES:
             fields = prepare_ticket(product, data, today)
             async with self.lock:
-                if self._at_capacity():
-                    raise ValueError("Er kunnen maximaal 30 lotinvoeren en postcodes worden bijgehouden.")
                 ticket_id = uuid4().hex
                 self.data["tickets"][ticket_id] = {
                     "id": ticket_id, "product": product, "added": today.isoformat(),
@@ -276,11 +265,6 @@ class LotteryTracker:
 
         async with self.lock:
             tickets = self.data["tickets"]
-            known_postcode = product == "postcode" and any(
-                item["product"] == "postcode" and item["number"] == number for item in tickets.values()
-            )
-            if self._at_capacity() and not known_postcode:
-                raise ValueError("Er kunnen maximaal 30 invoeren worden bijgehouden. Een lotenbundel telt als één invoer.")
             for item in tickets.values():
                 if item["product"] != product:
                     continue
@@ -376,8 +360,6 @@ class LotteryTracker:
                     raise ValueError("Dit Eurojackpot-lot staat al in Nederlandse Loterijen.")
             if not entries:
                 return
-            if self._at_capacity(len(entries)):
-                raise ValueError("Er kunnen maximaal 30 lotinvoeren en postcodes worden bijgehouden.")
             for entry in entries:
                 ticket_id = uuid4().hex
                 tickets[ticket_id] = {
@@ -399,8 +381,6 @@ class LotteryTracker:
         async with self.lock:
             existing = self._saved_poule_codes()
             pending = [(index, number) for index, number in enumerate(numbers, 1) if number not in existing]
-            if self._at_capacity(len(pending)):
-                raise ValueError("Er kunnen maximaal 30 lotinvoeren en postcodes worden bijgehouden.")
         entries = []
         for index, number in pending:
             try:
